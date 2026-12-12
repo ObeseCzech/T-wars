@@ -1,4 +1,4 @@
-import { cellCapacity, getCell, lerpVec, tentacleSegment } from '../game/index.ts';
+import { cellCapacity, getCell, lerpVec, tentacleLane, tentacleSegment } from '../game/index.ts';
 import type { Cell, Tentacle, Vec2, World } from '../game/index.ts';
 import type { DragState } from '../input/pointer.ts';
 import { palette } from './palette.ts';
@@ -121,7 +121,7 @@ export class Renderer {
     // Interpolation: blend the previous and current length so growth looks
     // smooth even when the screen refreshes faster than the simulation ticks.
     const length = tentacle.prevLength + (tentacle.length - tentacle.prevLength) * alpha;
-    const segment = tentacleSegment(from, to, length);
+    const segment = tentacleSegment(from, to, length, tentacleLane(world, tentacle));
     if (!segment || length <= 0) return;
     const { start, tip } = segment;
 

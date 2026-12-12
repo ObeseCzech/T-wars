@@ -24,7 +24,9 @@ function runFor(world: World, seconds: number): void {
 describe('connect command', () => {
   it('creates a growing tentacle from a player cell', () => {
     const world = makeWorld();
-    expect(applyCommand(world, { type: 'connect', from: 1, to: 2 })).toEqual({ ok: true });
+    expect(applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player')).toEqual({
+      ok: true,
+    });
     expect(world.tentacles).toHaveLength(1);
     expect(world.tentacles[0]).toMatchObject({ from: 1, to: 2, length: 0, state: 'growing' });
   });
@@ -35,14 +37,17 @@ describe('connect command', () => {
     { from: 1, to: 99, reason: 'unknown cell' },
   ])('rejects $from -> $to ($reason)', ({ from, to, reason }) => {
     const world = makeWorld();
-    expect(applyCommand(world, { type: 'connect', from, to })).toEqual({ ok: false, reason });
+    expect(applyCommand(world, { type: 'connect', from, to }, 'player')).toEqual({
+      ok: false,
+      reason,
+    });
     expect(world.tentacles).toHaveLength(0);
   });
 
   it('rejects a duplicate tentacle', () => {
     const world = makeWorld();
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
-    const second = applyCommand(world, { type: 'connect', from: 1, to: 2 });
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
+    const second = applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
     expect(second.ok).toBe(false);
     expect(world.tentacles).toHaveLength(1);
   });
@@ -51,7 +56,7 @@ describe('connect command', () => {
 describe('tentacle growth', () => {
   it('grows at TENTACLE_GROWTH_SPEED per second', () => {
     const world = makeWorld();
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
     runFor(world, 0.5);
     expect(world.tentacles[0]?.length).toBeCloseTo(TENTACLE_GROWTH_SPEED * 0.5);
     expect(world.tentacles[0]?.state).toBe('growing');
@@ -59,7 +64,7 @@ describe('tentacle growth', () => {
 
   it('stops exactly at the target cell and becomes attached', () => {
     const world = makeWorld();
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
     runFor(world, 10); // far longer than needed
 
     const [a, b] = world.cells as [Cell, Cell];

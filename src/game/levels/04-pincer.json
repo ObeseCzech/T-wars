@@ -1,0 +1,71 @@
+{
+  "id": "pincer",
+  "name": "Pincer",
+  "hint": "Surrounded. Feed a cell under attack from a safe one, and strike where they are thin.",
+  "difficulty": "hard",
+  "cells": [
+    {
+      "x": 480,
+      "y": 270,
+      "radius": 42,
+      "owner": "player",
+      "energy": 70
+    },
+    {
+      "x": 100,
+      "y": 270,
+      "radius": 32,
+      "owner": "enemy",
+      "energy": 36
+    },
+    {
+      "x": 860,
+      "y": 270,
+      "radius": 32,
+      "owner": "enemy",
+      "energy": 36
+    },
+    {
+      "x": 480,
+      "y": 85,
+      "radius": 30,
+      "owner": "neutral",
+      "energy": 16
+    },
+    {
+      "x": 480,
+      "y": 455,
+      "radius": 30,
+      "owner": "neutral",
+      "energy": 16
+    },
+    {
+      "x": 290,
+      "y": 150,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 670,
+      "y": 150,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 290,
+      "y": 390,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 670,
+      "y": 390,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    }
+  ]
+}

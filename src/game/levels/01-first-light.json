@@ -1,0 +1,57 @@
+{
+  "id": "first-light",
+  "name": "First Light",
+  "hint": "Grab the grey cells first: they cannot fight back. Then go for the orange one.",
+  "difficulty": "easy",
+  "cells": [
+    {
+      "x": 150,
+      "y": 270,
+      "radius": 42,
+      "owner": "player",
+      "energy": 50
+    },
+    {
+      "x": 360,
+      "y": 140,
+      "radius": 26,
+      "owner": "neutral",
+      "energy": 6
+    },
+    {
+      "x": 360,
+      "y": 400,
+      "radius": 26,
+      "owner": "neutral",
+      "energy": 8
+    },
+    {
+      "x": 520,
+      "y": 270,
+      "radius": 32,
+      "owner": "neutral",
+      "energy": 14
+    },
+    {
+      "x": 680,
+      "y": 140,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 680,
+      "y": 400,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 830,
+      "y": 270,
+      "radius": 34,
+      "owner": "enemy",
+      "energy": 30
+    }
+  ]
+}

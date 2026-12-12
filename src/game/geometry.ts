@@ -35,20 +35,41 @@ export function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
   return distance(p, lerpVec(a, b, t));
 }
 
+/** How far apart two tentacles running between the same cells in opposite directions are drawn. */
+export const TENTACLE_LANE_OFFSET = 5;
+
+/**
+ * When A and B have tentacles to each other, both would sit on the same line and hide one
+ * another. Like traffic, each keeps to its own side: returns how far to shift this one.
+ */
+export function tentacleLane(world: World, tentacle: Tentacle): number {
+  const opposite = world.tentacles.some((t) => t.from === tentacle.to && t.to === tentacle.from);
+  return opposite ? TENTACLE_LANE_OFFSET : 0;
+}
+
 /**
  * Start (edge of the source cell) and tip of a tentacle of the given length.
  * The renderer passes an interpolated length; hit testing passes the real one.
+ * `lane` shifts the whole segment sideways (to the right of its direction), see tentacleLane.
  */
 export function tentacleSegment(
   from: Cell,
   to: Cell,
   length: number,
+  lane = 0,
 ): { start: Vec2; tip: Vec2 } | undefined {
   const total = distance(from.pos, to.pos);
   if (total === 0) return undefined;
+  // Unit vector pointing to the right of the direction from -> to, scaled by the lane.
+  const shift = {
+    x: (-(to.pos.y - from.pos.y) / total) * lane,
+    y: ((to.pos.x - from.pos.x) / total) * lane,
+  };
+  const start = lerpVec(from.pos, to.pos, from.radius / total);
+  const tip = lerpVec(from.pos, to.pos, (from.radius + length) / total);
   return {
-    start: lerpVec(from.pos, to.pos, from.radius / total),
-    tip: lerpVec(from.pos, to.pos, (from.radius + length) / total),
+    start: { x: start.x + shift.x, y: start.y + shift.y },
+    tip: { x: tip.x + shift.x, y: tip.y + shift.y },
   };
 }
 
@@ -60,7 +81,7 @@ export function findTentacleAt(world: World, point: Vec2, tolerance: number): Te
     const from = getCell(world, tentacle.from);
     const to = getCell(world, tentacle.to);
     if (!from || !to) continue;
-    const segment = tentacleSegment(from, to, tentacle.length);
+    const segment = tentacleSegment(from, to, tentacle.length, tentacleLane(world, tentacle));
     if (!segment) continue;
     const d = distanceToSegment(point, segment.start, segment.tip);
     if (d <= bestDistance) {
