@@ -9,11 +9,28 @@ function cell(id: number, x: number, owner: Owner, energy: number, radius = 30, 
 }
 
 function attached(id: number, from: number, to: number): Tentacle {
-  return { id, from, to, length: 100, prevLength: 100, state: 'attached', invested: 5 };
+  return {
+    id,
+    from,
+    to,
+    length: 100,
+    prevLength: 100,
+    state: 'attached',
+    invested: 5,
+    travel: 0,
+    prevTravel: 0,
+  };
 }
 
 /** A test profile: one action per decision, no reserve, no defence, no aggression bonus. */
-const plain: AiProfile = { ...AI_PROFILES.normal, reserve: 0, reinforces: false, retreats: false };
+const plain: AiProfile = {
+  ...AI_PROFILES.normal,
+  reserve: 0,
+  reinforces: false,
+  retreats: false,
+  snipes: false,
+  counters: false,
+};
 
 describe('planMoves: expanding', () => {
   it('takes the cheapest valuable neutral first', () => {
@@ -102,6 +119,29 @@ describe('planMoves: expanding', () => {
   });
 });
 
+describe('planMoves: sniping', () => {
+  it('cuts an attack at the base when the tentacle alone can capture the target', () => {
+    const world = createWorld(960, 540, [cell(1, 100, 'enemy', 30), cell(2, 400, 'player', 3)]);
+    world.tentacles.push(attached(4, 1, 2)); // holds 5 energy, target has 3
+    const moves = planMoves(world, 'enemy', { ...plain, snipes: true });
+    expect(moves[0]).toEqual({ type: 'cut', tentacle: 4, at: 0 });
+  });
+
+  it('keeps draining when the tentacle holds too little to capture', () => {
+    const world = createWorld(960, 540, [cell(1, 100, 'enemy', 30), cell(2, 400, 'player', 20)]);
+    world.tentacles.push(attached(4, 1, 2));
+    const moves = planMoves(world, 'enemy', { ...plain, snipes: true });
+    expect(moves.some((m) => m.type === 'cut')).toBe(false);
+  });
+});
+
+/** Cell 2 of a world (throws if it is missing, which would be a broken test). */
+function get2(world: World): Cell {
+  const found = world.cells.find((c) => c.id === 2);
+  if (!found) throw new Error('no cell 2');
+  return found;
+}
+
 describe('planMoves: defending', () => {
   /** Enemy cell 2 is under attack from player cells 3 and 4; enemy cell 1 is safe and rich. */
   function siege(energyOf2: number): World {
@@ -127,6 +167,19 @@ describe('planMoves: defending', () => {
     world.tentacles.push(attached(9, 2, 5));
     const moves = planMoves(world, 'enemy', { ...plain, retreats: true });
     expect(moves[0]).toEqual({ type: 'cut', tentacle: 9 });
+  });
+
+  it('counters: a cell richer than its attacker sends a tentacle back to clash', () => {
+    const world = siege(80);
+    get2(world).radius = 45; // room for 80 energy
+    const moves = planMoves(world, 'enemy', { ...plain, counters: true });
+    expect(moves[0]).toEqual({ type: 'connect', from: 2, to: 3 });
+  });
+
+  it('does not counter an attacker that would win the clash', () => {
+    const world = siege(40);
+    const moves = planMoves(world, 'enemy', { ...plain, counters: true });
+    expect(moves.some((m) => m.type === 'connect' && m.from === 2)).toBe(false);
   });
 
   it('tidies up feeding tentacles once the target is safe', () => {

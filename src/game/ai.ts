@@ -30,6 +30,16 @@ export interface AiProfile {
   reinforces: boolean;
   /** Cuts its own attacks to get the energy back when a cell is about to fall. */
   retreats: boolean;
+  /**
+   * Cuts an attack right next to its own cell when the energy held in the tentacle is
+   * enough to capture the target in one go (the whole tentacle slides into the target).
+   */
+  snipes: boolean;
+  /**
+   * Answers an attack with a tentacle back at the attacker, which turns the drain into a
+   * clash, when the attacked cell has more energy than the attacker and should win it.
+   */
+  counters: boolean;
 }
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -43,6 +53,8 @@ export const AI_PROFILES: Record<Difficulty, AiProfile> = {
     aggression: 0.5,
     reinforces: false,
     retreats: false,
+    snipes: false,
+    counters: false,
   },
   normal: {
     thinkInterval: 1.5,
@@ -52,6 +64,8 @@ export const AI_PROFILES: Record<Difficulty, AiProfile> = {
     aggression: 1,
     reinforces: true,
     retreats: false,
+    snipes: true,
+    counters: false,
   },
   hard: {
     thinkInterval: 0.8,
@@ -61,6 +75,8 @@ export const AI_PROFILES: Record<Difficulty, AiProfile> = {
     aggression: 1.6,
     reinforces: true,
     retreats: true,
+    snipes: true,
+    counters: true,
   },
 };
 
@@ -90,16 +106,20 @@ export function tickAi(ai: AiPlayer, world: World, dt: number): Command[] {
 /**
  * One decision. The rules run in priority order, and each can use up actions:
  *   1. retreat:   a cell about to fall cuts its attacks to get the energy back
- *   2. tidy:      cut feeding tentacles that are no longer needed, to free slots
- *   3. reinforce: a safe cell feeds a cell that is under attack
- *   4. expand:    the best affordable target anywhere on the board
+ *   2. snipe:     an attack holding enough energy to capture is cut at the base
+ *   3. tidy:      cut feeding tentacles that are no longer needed, to free slots
+ *   4. counter:   a strong cell under attack sends a tentacle back, starting a clash
+ *   5. reinforce: a safe cell feeds a cell that is under attack
+ *   6. expand:    the best affordable target anywhere on the board
  */
 export function planMoves(world: World, faction: Faction, profile: AiProfile): Command[] {
   const plan = new Planner(world, faction);
   const budget = profile.maxActionsPerThink;
 
   if (profile.retreats) plan.retreat(budget);
+  if (profile.snipes) plan.snipe(budget);
   plan.tidy(budget);
+  if (profile.counters) plan.counter(budget);
   if (profile.reinforces) plan.reinforce(budget);
   plan.expand(budget, profile);
   return plan.commands;
@@ -132,6 +152,32 @@ class Planner {
       const attacks = this.outgoing(cell).filter((t) => this.ownerOf(t.to) !== this.faction);
       const richest = attacks.sort((a, b) => b.invested - a.invested)[0];
       if (richest) this.cutTentacle(richest);
+    }
+  }
+
+  snipe(budget: number): void {
+    for (const cell of this.mine) {
+      for (const tentacle of this.outgoing(cell)) {
+        if (this.commands.length >= budget) return;
+        if (tentacle.state !== 'attached') continue;
+        const target = getCell(this.world, tentacle.to);
+        if (!target || target.owner === this.faction) continue;
+        // The +1 margin covers the target's regeneration while the piece slides in.
+        if (tentacle.invested > target.energy + 1) this.cutTentacle(tentacle, 0);
+      }
+    }
+  }
+
+  counter(budget: number): void {
+    for (const cell of this.mine) {
+      if (this.commands.length >= budget) return;
+      if (this.freeSlots(cell) <= 0) continue;
+      const attacker = this.world.tentacles
+        .filter((t) => t.to === cell.id && t.state === 'attached')
+        .map((t) => getCell(this.world, t.from))
+        .find((c) => c !== undefined && c.owner !== this.faction && !this.connected(cell, c));
+      // Both sides bleed at the same rate in a clash, so the richer side wins it.
+      if (attacker && cell.energy > attacker.energy) this.connect(cell, attacker);
     }
   }
 
@@ -277,8 +323,13 @@ class Planner {
     this.commands.push({ type: 'connect', from: from.id, to: to.id });
   }
 
-  private cutTentacle(tentacle: Tentacle): void {
+  /** Cuts at `at` (distance from the source); omitted means the whole tentacle comes back. */
+  private cutTentacle(tentacle: Tentacle, at?: number): void {
     this.cut.add(tentacle.id);
-    this.commands.push({ type: 'cut', tentacle: tentacle.id });
+    this.commands.push(
+      at === undefined
+        ? { type: 'cut', tentacle: tentacle.id }
+        : { type: 'cut', tentacle: tentacle.id, at },
+    );
   }
 }

@@ -28,15 +28,23 @@ export interface Cell {
 /**
  * A tentacle is a small state machine:
  *
- *   growing ──(reaches target)──► attached
- *      │                             │
- *      └──(cut, or source captured)──┴──► retracting ──(length 0)──► removed
+ *              ┌──(meets a hostile tentacle coming the other way)──► clashing
+ *              │                                                     │   │
+ *   growing ───┼──(reaches target)──► attached ◄──(wins the clash)───┘   │
+ *      │       │                         │                               │
+ *      │       └──(runs out of energy)───┼──► retracting ◄──(cut, or source captured)
+ *      └──(cut, or source captured)──────┘        │
+ *                                                 └──(length 0)──► removed
  *
- *   growing    -> extends toward the target, paying energy per unit of length
+ *   growing    -> extends toward the target, paying 1 energy per TENTACLE_UNITS_PER_ENERGY
  *   attached   -> moves energy from source to target every tick
+ *   clashing   -> pushes against a hostile tentacle that came the other way
  *   retracting -> shrinks back, refunding the energy that was invested in it
+ *
+ * A tentacle literally holds its energy: `invested` is always its length divided by
+ * TENTACLE_UNITS_PER_ENERGY, and the renderer draws one dot per unit of energy.
  */
-export type TentacleState = 'growing' | 'attached' | 'retracting';
+export type TentacleState = 'growing' | 'attached' | 'clashing' | 'retracting';
 
 export interface Tentacle {
   id: TentacleId;
@@ -47,8 +55,34 @@ export interface Tentacle {
   /** Length at the start of the latest tick. The renderer blends between the two. */
   prevLength: number;
   state: TentacleState;
-  /** Energy paid to grow this tentacle so far. Refunded to the source when it retracts. */
+  /** Energy held by this tentacle. Refunded to the source when it retracts. */
   invested: number;
+  /**
+   * How far the energy dots have travelled along the tentacle, in world units. It grows
+   * while energy moves toward the target and shrinks while it moves back. Only the
+   * renderer reads it, but the simulation owns it, so the dots show what really happens.
+   */
+  travel: number;
+  prevTravel: number;
+}
+
+/**
+ * The far part of a tentacle after a slash. It is no longer attached to its source and
+ * slides into the target, delivering its energy there: feeding a friendly cell, or
+ * draining a hostile one (which can capture it).
+ */
+export interface SeveredPiece {
+  from: CellId;
+  to: CellId;
+  /** Whose energy it carries, fixed at the moment of the cut. */
+  owner: Faction;
+  /** Distance from the source cell's edge to the back end of the piece. */
+  offset: number;
+  prevOffset: number;
+  length: number;
+  prevLength: number;
+  /** Energy still carried by the piece. */
+  energy: number;
 }
 
 export interface World {
@@ -57,6 +91,8 @@ export interface World {
   height: number;
   cells: Cell[];
   tentacles: Tentacle[];
+  /** Pieces of slashed tentacles on their way into a target. */
+  severed: SeveredPiece[];
   nextTentacleId: TentacleId;
   /** Simulated time in seconds. Advances only in fixed steps. */
   time: number;
@@ -74,10 +110,19 @@ export interface ConnectCommand {
   to: CellId;
 }
 
-/** Pull a tentacle back. Its invested energy returns to the source cell. */
+/**
+ * Cut a tentacle at a point. The part between the source and the cut retracts and refunds
+ * its energy to the source; the part beyond the cut slides into the target and delivers
+ * its energy there.
+ */
 export interface CutCommand {
   type: 'cut';
   tentacle: TentacleId;
+  /**
+   * Where to cut, as a distance from the source cell's edge (clamped to the tentacle).
+   * Omitted means at the tip: the whole tentacle retracts, nothing reaches the target.
+   */
+  at?: number;
 }
 
 /**

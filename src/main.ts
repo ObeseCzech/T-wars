@@ -16,7 +16,8 @@ const uiRoot = document.querySelector<HTMLElement>('#ui');
 if (!canvas || !uiRoot) throw new Error('Missing #game canvas or #ui element');
 
 const CONTROLS =
-  'Drag from your cell to another cell to grow a tentacle. Tap a tentacle to cut it.';
+  'Drag from your cell to another cell to grow a tentacle (each dot is 1 energy). ' +
+  'Swipe across your tentacle to cut it: the part behind the cut returns, the part ahead hits the target.';
 
 const params = new URLSearchParams(location.search);
 
@@ -155,7 +156,7 @@ const stop = startLoop({
     if (match.outcome !== 'playing') showResult();
   },
   render: (alpha) => {
-    renderer.render(match.world, input.getDrag(), alpha);
+    renderer.render(match.world, input.getDrag(), input.getSlash(), alpha);
   },
 });
 
