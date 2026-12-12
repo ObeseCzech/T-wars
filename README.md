@@ -6,6 +6,9 @@ no game engine, so every part of the game is code you can read.
 
 ![Milestone 2](docs/milestone-2.png)
 
+**Play it in the browser:** <https://obeseczech.github.io/T-wars/> (updated on every merge
+to `main`, see [docs/DEPLOY.md](docs/DEPLOY.md)).
+
 ## Requirements
 
 - **Node.js 22.12 or newer** (LTS). Check with `node -v`. Install from <https://nodejs.org>
@@ -53,8 +56,11 @@ src/
   render/    Draws the world onto the canvas. Reads state, never changes it.
   input/     Turns mouse/touch into game commands.
   main.ts    Wires the layers together.
-docs/        Walkthrough and screenshots.
+docs/        Walkthrough, deploy notes and screenshots.
+.github/     CI workflow: checks every PR, publishes main to GitHub Pages.
 ```
+
+See [docs/DEPLOY.md](docs/DEPLOY.md) for how CI and publishing work.
 
 See [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) for a step-by-step explanation of how and why
 the project is built this way.
