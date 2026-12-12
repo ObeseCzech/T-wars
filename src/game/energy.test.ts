@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand } from './commands.ts';
 import { MAX_TENTACLES_PER_CELL, TENTACLE_COST_PER_UNIT, TENTACLE_FLOW_RATE } from './constants.ts';
 import { cellCapacity, cellRegenRate } from './energy.ts';
-import { distanceToSegment, findTentacleAt } from './geometry.ts';
+import { distanceToSegment, findTentacleAt, TENTACLE_LANE_OFFSET } from './geometry.ts';
 import { update } from './update.ts';
 import { createWorld, getCell } from './world.ts';
 import type { Cell, Owner, World } from './types.ts';
@@ -34,7 +34,7 @@ function get(world: World, id: number): Cell {
 
 /** Connects 1 -> 2 and runs (up to 60 simulated seconds) until the tentacle is attached. */
 function connectAndAttach(world: World): void {
-  expect(applyCommand(world, { type: 'connect', from: 1, to: 2 })).toEqual({ ok: true });
+  expect(applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player')).toEqual({ ok: true });
   const state = () => world.tentacles.find((t) => t.from === 1 && t.to === 2)?.state;
   for (let i = 0; i < 3600 && state() !== 'attached'; i++) update(world, DT);
   expect(state()).toBe('attached');
@@ -75,7 +75,7 @@ describe('growing costs energy', () => {
   it('stalls without energy and resumes as the cell regenerates', () => {
     // 0.1 energy buys 2 units, less than one tick of growth (180 / 60 = 3 units).
     const world = duel('neutral', 0.1, 10);
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
     update(world, DT);
     const after1Tick = world.tentacles[0]?.length ?? 0;
     expect(after1Tick).toBeLessThan(3);
@@ -151,8 +151,8 @@ describe('capture', () => {
       cell(2, 300, 'enemy', 0),
       cell(3, 500, 'neutral', 1000),
     ]);
-    // Give the enemy cell a tentacle of its own. Commands are player-only in this
-    // milestone, so we build the state directly; tests may do that.
+    // Give the enemy cell a tentacle of its own. Building the state directly is
+    // quicker than playing enemy commands, and tests may do that.
     world.tentacles.push({
       id: 99,
       from: 2,
@@ -177,13 +177,13 @@ describe('cut command', () => {
   it('retracts the tentacle and refunds every unit of invested energy', () => {
     // Start below capacity (40) so neither regeneration nor the refund gets capped.
     const world = duel('neutral', 20, 1000);
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
     runFor(world, 0.5); // growing, not attached yet: no flow has happened
     const tentacle = world.tentacles[0];
     expect(tentacle?.state).toBe('growing');
     const id = tentacle?.id ?? -1;
 
-    expect(applyCommand(world, { type: 'cut', tentacle: id })).toEqual({ ok: true });
+    expect(applyCommand(world, { type: 'cut', tentacle: id }, 'player')).toEqual({ ok: true });
     runFor(world, 2);
     expect(world.tentacles).toHaveLength(0);
     const player = get(world, 1);
@@ -195,7 +195,10 @@ describe('cut command', () => {
     'rejects cutting $tentacle ($reason)',
     ({ tentacle, reason }) => {
       const world = duel('neutral', 40, 10);
-      expect(applyCommand(world, { type: 'cut', tentacle })).toEqual({ ok: false, reason });
+      expect(applyCommand(world, { type: 'cut', tentacle }, 'player')).toEqual({
+        ok: false,
+        reason,
+      });
     },
   );
 
@@ -210,7 +213,7 @@ describe('cut command', () => {
       state: 'growing',
       invested: 2.5,
     });
-    expect(applyCommand(world, { type: 'cut', tentacle: 7 })).toEqual({
+    expect(applyCommand(world, { type: 'cut', tentacle: 7 }, 'player')).toEqual({
       ok: false,
       reason: 'tentacle is not yours',
     });
@@ -218,9 +221,9 @@ describe('cut command', () => {
 
   it('rejects cutting a tentacle that is already retracting', () => {
     const world = duel('neutral', 40, 10);
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
-    applyCommand(world, { type: 'cut', tentacle: 1 });
-    expect(applyCommand(world, { type: 'cut', tentacle: 1 }).ok).toBe(false);
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
+    applyCommand(world, { type: 'cut', tentacle: 1 }, 'player');
+    expect(applyCommand(world, { type: 'cut', tentacle: 1 }, 'player').ok).toBe(false);
   });
 });
 
@@ -230,7 +233,9 @@ describe('tentacle slots', () => {
       cell(i + 2, 200 + i * 60, 'neutral', 10),
     );
     const world = createWorld(800, 600, [cell(1, 100, 'player', 80, 40), ...targets]);
-    const results = targets.map((t) => applyCommand(world, { type: 'connect', from: 1, to: t.id }));
+    const results = targets.map((t) =>
+      applyCommand(world, { type: 'connect', from: 1, to: t.id }, 'player'),
+    );
     expect(results.slice(0, -1).every((r) => r.ok)).toBe(true);
     expect(results.at(-1)).toEqual({ ok: false, reason: 'no free tentacle slots' });
   });
@@ -246,9 +251,26 @@ describe('tentacle hit testing', () => {
 
   it('finds a tentacle near its line but not beyond its tip', () => {
     const world = duel('neutral', 40, 10);
-    applyCommand(world, { type: 'connect', from: 1, to: 2 });
+    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
     runFor(world, 0.25); // ~45 units long, tip at about x = 165
     expect(findTentacleAt(world, { x: 140, y: 105 }, 12)?.id).toBe(1);
     expect(findTentacleAt(world, { x: 250, y: 100 }, 12)).toBeUndefined();
+  });
+
+  it('keeps opposing tentacles in separate lanes, so each can be tapped', () => {
+    const world = duel('enemy', 40, 40);
+    const tentacle = (id: number, from: number, to: number) => ({
+      id,
+      from,
+      to,
+      length: 160,
+      prevLength: 160,
+      state: 'attached' as const,
+      invested: 8,
+    });
+    world.tentacles.push(tentacle(1, 1, 2), tentacle(2, 2, 1));
+    // Player 1 -> 2 points right (+x); its right-hand side is +y on screen (y grows down).
+    expect(findTentacleAt(world, { x: 200, y: 100 + TENTACLE_LANE_OFFSET }, 12)?.id).toBe(1);
+    expect(findTentacleAt(world, { x: 200, y: 100 - TENTACLE_LANE_OFFSET }, 12)?.id).toBe(2);
   });
 });

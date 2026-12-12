@@ -1,0 +1,78 @@
+{
+  "id": "outnumbered",
+  "name": "Outnumbered",
+  "hint": "Two against one. If a cell is about to fall, tap your tentacles to pull the energy back.",
+  "difficulty": "hard",
+  "cells": [
+    {
+      "x": 200,
+      "y": 270,
+      "radius": 48,
+      "owner": "player",
+      "energy": 70
+    },
+    {
+      "x": 820,
+      "y": 100,
+      "radius": 30,
+      "owner": "enemy",
+      "energy": 30
+    },
+    {
+      "x": 820,
+      "y": 440,
+      "radius": 30,
+      "owner": "enemy",
+      "energy": 30
+    },
+    {
+      "x": 420,
+      "y": 130,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 420,
+      "y": 410,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 560,
+      "y": 270,
+      "radius": 30,
+      "owner": "neutral",
+      "energy": 20
+    },
+    {
+      "x": 680,
+      "y": 190,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 8
+    },
+    {
+      "x": 680,
+      "y": 350,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 8
+    },
+    {
+      "x": 70,
+      "y": 80,
+      "radius": 20,
+      "owner": "neutral",
+      "energy": 4
+    },
+    {
+      "x": 70,
+      "y": 460,
+      "radius": 20,
+      "owner": "neutral",
+      "energy": 4
+    }
+  ]
+}

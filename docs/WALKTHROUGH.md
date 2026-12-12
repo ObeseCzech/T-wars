@@ -5,6 +5,7 @@ step says **what** was done and **why**. Read it next to the code.
 
 - **Part 1 (Steps 1 to 13):** project setup and Milestone 1 (loop, cells, growing a tentacle).
 - **Part 2 (Steps 14 to 22):** Milestone 2, the energy rules.
+- **Part 3 (Steps 23 to 32):** Milestone 3, enemy AI, winning and losing, levels.
 
 ---
 
@@ -503,9 +504,357 @@ Finally the production build was played in headless Chrome by a script: capture 
 cells, attack the third from both, send a tentacle at the enemy and tap it to cut it. No
 console errors; the README screenshot comes from that run.
 
+# Part 3: Milestone 3, an opponent and a goal
+
+Milestone 2 was a sandbox: nothing fought back and nothing ended. Milestone 3 adds the two
+things that make it a game: an **opponent** that plays by the same rules as you, and a
+**goal** (take every enemy cell before you lose all of yours), spread over five levels that
+get harder. As before, nearly all of the logic lives in `src/game` and is tested without a
+browser. The browser side got a new `src/ui` folder for the screens around the board.
+
+## Step 23. Design the opponent on paper first
+
+The rules for the AI were written down before any code, like the energy rules in Step 14:
+
+1. The AI **sees the same world** you see and sends the **same commands** you send
+   (`connect`, `cut`). It has no secret powers: no extra energy, no faster tentacles.
+2. It decides **every N seconds**, not every tick. N is its reaction time, and the main
+   lever for difficulty.
+3. Each decision runs a few simple rules in priority order: save cells that are about to
+   fall, clean up, help cells under attack, then expand towards the best target.
+4. It is **deterministic**: no random numbers. The same position always produces the same
+   move.
+
+**Why "same commands".** In Step 6 the input layer only produced commands, and
+`applyCommand` decided whether they were allowed. That design now pays off: the AI is just
+another source of commands, so it cannot cheat, even by accident, and every rule we tested
+for the player automatically holds for the enemy.
+
+**Why no randomness.** A random AI is harder to test (a test could pass 99 times and fail
+once) and harder to debug (you cannot replay the bug). A deterministic AI can still feel
+varied, because your moves change the position it reacts to. If randomness is wanted later,
+the right tool is a _seeded_ random generator, which produces the same "random" sequence
+for the same seed, so tests stay repeatable.
+
+## Step 24. Commands get an actor (`commands.ts`, `types.ts`)
+
+```ts
+export type Faction = 'player' | 'enemy';
+export type Owner = Faction | 'neutral';
+
+applyCommand(world, command, actor: Faction)
+```
+
+Until now `connect` checked `from.owner !== 'player'`. Now it checks `from.owner !== actor`.
+The command says **what** to do, the actor says **who** asks. Think of it as the
+authenticated identity on an API call: the request body does not get to claim who sent it;
+the caller (here `stepMatch`) supplies that.
+
+`Owner` is now built from `Faction`. A cell can belong to nobody, but nobody can never
+_act_, and the types say so: passing `'neutral'` as an actor does not compile.
+
+Every existing test call got `'player'` as a third argument. The compiler listed each one,
+which is the cheapest possible way to update every call site without missing one.
+
+## Step 25. The AI is a function: world in, commands out (`ai.ts`)
+
+```ts
+planMoves(world, faction, profile): Command[]
+```
+
+`planMoves` only **reads** the world and **returns** commands. It does not change anything.
+That is the same split as the renderer (reads, never writes) and it has the same benefits:
+it can be tested by building a small world and checking the returned list, and it can play
+either side (`faction` is a parameter). The level tests use that to let the AI play _as
+you_ (Step 30).
+
+Inside, a small `Planner` class runs the rules in order, and each rule may use up part of
+the action budget (`maxActionsPerThink`):
+
+| Rule      | When                                              | Does                                |
+| --------- | ------------------------------------------------- | ----------------------------------- |
+| retreat   | a cell will fall within ~2 s at the current drain | cuts its richest attack (refund)    |
+| tidy      | an own→own tentacle whose target is safe          | cuts it to free the slot            |
+| reinforce | an own cell is being drained                      | a safe, rich cell starts feeding it |
+| expand    | a cell has a free slot and spare energy           | grows towards the best target       |
+
+**Why the Planner remembers its own plan.** Commands are only applied after `planMoves`
+returns, so the world does not yet contain the tentacles it just decided to grow. Without
+a memory of the plan, two rules in the same decision could both pick the same slot or both
+target the same cell. `planned` and `cut` hold the decision's own changes, and the helper
+methods (`freeSlots`, `connected`, `attackersOn`) take them into account. This is the same
+problem as reading your own uncommitted writes in a database transaction.
+
+**Why "tidy" exists.** When a tentacle captures a cell, it keeps pumping energy into what
+is now its own cell. That is fine for a while, but it blocks one of three slots forever.
+The player learns to cut it; the AI needs a rule for it.
+
+**Sorting by id** wherever the AI loops over cells means ties are always broken the same
+way. JavaScript's `sort` is stable, so equal elements keep their original order, but making
+the tie-breaker explicit means the result does not depend on the order cells happen to be in.
+
+## Step 26. Scoring a target (`bestTarget`, `canWin`)
+
+For each possible target the AI computes a simple ratio:
+
+```
+score = value / (growth cost + share of the target's energy + 1)
+
+value  = target capacity              (neutral cell)
+       = target capacity × aggression (player cell)
+share  = target energy / (our tentacles already draining it + 1)
+```
+
+Bigger prizes score higher, expensive ones lower. Two details make it play well:
+
+- **Focus fire.** The target's energy is _shared_ between everyone draining it. Joining an
+  attack on a strong cell (energy 50, already one attacker) costs each attacker 25, which
+  can beat a fresh neutral cell with 20. Ganging up on a cell with 2 energy, on the other
+  hand, gains almost nothing. One formula gives both behaviours; the test
+  `focus fire: joins an attack on a strong cell...` shows the decision flip.
+- **The +1** avoids dividing by zero when a target is empty and growth is free.
+
+Before a target is scored at all, two checks filter it out:
+
+1. **Reserve.** The source must afford the growth and still keep `reserve × capacity`.
+   A cell that spends everything is defenceless (Step 14, rule 4).
+2. **`canWin`, a back-of-the-envelope fight.** With _n_ attackers the target loses
+   `n × flow − its regen` per second, so it falls after `energy / that` seconds. The source
+   must keep paying `flow` per second for that long from what it has left plus its own
+   regeneration. If it would run dry first, the attack would stall halfway, so the AI does
+   not start it.
+
+   _n_ counts attackers already on the target, this one, and other own cells that could
+   afford to join. Without that last part, the AI never dared to start an attack on your big
+   cell (one attacker alone could not win), so a player who just sat still could never lose.
+   The level tests in Step 30 caught exactly that.
+
+**Is this "real" AI?** It is a hand-written _utility AI_: score every option, take the best.
+Many commercial strategy games use the same idea with more terms. It is fast, explainable
+and easy to tune, and when it does something odd you can print the scores and see why.
+
+## Step 27. Difficulty is data (`AiProfile`, `tickAi`)
+
+```ts
+easy:   { thinkInterval: 2.5, firstThinkDelay: 4,   maxActionsPerThink: 1, reserve: 0.5,  aggression: 0.5, reinforces: false, retreats: false }
+normal: { thinkInterval: 1.5, firstThinkDelay: 2.5, maxActionsPerThink: 1, reserve: 0.35, aggression: 1,   reinforces: true,  retreats: false }
+hard:   { thinkInterval: 0.8, firstThinkDelay: 1.5, maxActionsPerThink: 2, reserve: 0.2,  aggression: 1.6, reinforces: true,  retreats: true  }
+```
+
+One algorithm, three sets of numbers. Easy reacts slowly, keeps half its energy back,
+prefers grey cells and never defends. Hard reacts three times as fast, does two things per
+decision, attacks you eagerly and saves cells about to fall. Like the balance constants in
+Step 15, this keeps tuning out of the logic: "make normal a bit harder" is a number change.
+
+**Reaction time** is a countdown, `tickAi`:
+
+```ts
+ai.cooldown -= dt;
+if (ai.cooldown > 0) return [];
+ai.cooldown += ai.profile.thinkInterval;
+```
+
+Note `+=` rather than `= thinkInterval`: any leftover fraction of a tick carries over, so
+over a minute the AI decides exactly as often as the profile says. It is the same
+accumulator idea as the game loop in Step 7. `firstThinkDelay` gives you a head start at
+the beginning of every level.
+
+## Step 28. A match: one attempt at one level (`match.ts`)
+
+```ts
+interface Match {
+  level;
+  world;
+  ais: AiPlayer[];
+  outcome: 'playing' | 'won' | 'lost';
+}
+```
+
+`stepMatch(match, dt, playerCommands)` is now the one function the game loop calls. One
+step always runs in this order:
+
+```
+1. apply the player's queued commands       (actor 'player')
+2. each AI counts down, maybe decides; apply (actor 'enemy')
+3. update(world, dt)                         (the Milestone 2 tick)
+4. outcome = getOutcome(world)
+```
+
+**Winning and losing are rules, so they live in `src/game`**, not in the UI:
+`getOutcome` returns `'won'` when the enemy owns no cells and `'lost'` when you own none.
+Leftover tentacles do not matter: when a cell is captured its tentacles start retracting
+(Step 16), so they can never capture anything again.
+
+Once the outcome is decided, `stepMatch` returns immediately. The match is frozen, so a
+late command or an extra tick cannot change a finished result.
+
+**Rejected commands** are reported through an optional `onRejected` callback instead of
+`console.debug`. The game layer is not allowed to know about consoles (Step 4); the caller
+decides what to do with the information. `main.ts` logs it in dev mode, a test collects it
+in an array.
+
+## Step 29. Levels are data files (`levels/*.json`, `level.ts`)
+
+A level is a JSON file:
+
+```json
+{
+  "id": "first-light",
+  "name": "First Light",
+  "hint": "Grab the grey cells first: they cannot fight back. Then go for the orange one.",
+  "difficulty": "easy",
+  "cells": [
+    { "x": 150, "y": 270, "radius": 42, "owner": "player", "energy": 50 },
+    { "x": 360, "y": 140, "radius": 26, "owner": "neutral", "energy": 6 }
+  ]
+}
+```
+
+**Why data and not code.** Levels change far more often than rules. As data they can be
+edited without touching logic, generated by a level editor later, or downloaded. The
+format is short because capacity and regeneration come from the radius (Step 15).
+
+**`levels/index.ts` decides the play order** with explicit imports. A folder scan would
+also work (Vite has `import.meta.glob`), but it ties the game layer to Vite and makes the
+order depend on file names. Explicit is boring and obvious, which is what you want here.
+
+**Validate at the border (`parseLevel`).** TypeScript types an imported JSON file only
+loosely: `"owner": "playr"` is just a `string`, and the typo would surface as a weird bug in
+the middle of a game. `parseLevel(data: unknown)` checks every field once, when the game
+starts, and throws a `LevelError` that names the file and the field:
+
+```
+04-pincer.json: cells[3].owner must be one of player, enemy, neutral
+```
+
+It also checks things types cannot express: cells inside the board, not overlapping,
+energy within capacity, at least one player and one enemy cell. After that, the rest of
+the code can trust the `LevelDefinition` type completely. This is the same practice as
+validating a CSV import or an API payload before it reaches your database: parse at the
+edge, trust inside.
+
+Taking `unknown` instead of `any` matters: with `unknown`, TypeScript refuses to let you
+read `data.cells` until you have checked that `data` is an object. The compiler forces the
+validation to be written.
+
+**Ids are stable names** (`"first-light"`), used for saved progress. Saving "cleared level
+3" would break as soon as a level is inserted before it; saving `"halo"` does not.
+
+The five levels, all original layouts:
+
+| #   | Name         | AI     | Idea                                                 |
+| --- | ------------ | ------ | ---------------------------------------------------- |
+| 1   | First Light  | easy   | Learn the controls: free grey cells, one small enemy |
+| 2   | The Crossing | normal | Diagonal race for a big neutral cell in the middle   |
+| 3   | Halo         | normal | A ring of small cells around a huge one: focus fire  |
+| 4   | Pincer       | hard   | You start in the middle, an enemy on each side       |
+| 5   | Outnumbered  | hard   | Two enemy cells against your one big cell            |
+
+## Step 30. Prove each level is fair, by simulation (`level.test.ts`)
+
+Because a match is plain data plus pure functions, a whole level can be played inside a
+unit test, at 60 ticks per simulated second, with no browser. Ten simulated minutes take a
+few milliseconds. Two tests run for every level:
+
+- **Doing nothing loses.** A match with no player commands must end `'lost'`. This proves
+  the AI actually attacks. It failed at first on four of five levels: the AI took every
+  grey cell and then sat there, because `canWin` only counted one attacker (Step 26).
+- **The level can be won.** The AI plays your side (`createMatch(level, { autoplayPlayer })`)
+  with the easy, normal and hard profiles; at least one must win. A human has a big
+  advantage over this AI (you plan ahead), so "a hard AI can win it" is a fair lower bound.
+
+During tuning a throwaway script printed a table like this (outcome and seconds):
+
+| Level        | You do nothing | You = easy AI | You = normal AI | You = hard AI |
+| ------------ | -------------- | ------------- | --------------- | ------------- |
+| First Light  | lost 108 s     | won 94 s      | won 63 s        | won 40 s      |
+| The Crossing | lost 91 s      | lost 83 s     | won 87 s        | won 61 s      |
+| Halo         | lost 101 s     | lost 106 s    | won 79 s        | lost 83 s     |
+| Pincer       | lost 46 s      | lost 69 s     | won 63 s        | won 47 s      |
+| Outnumbered  | lost 59 s      | lost 65 s     | lost 68 s       | won 64 s      |
+
+That table is how the levels were balanced. Pincer was first unwinnable even for the hard
+AI; giving you more starting energy made it winnable but then easier than Outnumbered, so
+the two swapped places. Notice Halo: the hard AI loses where normal wins, because it
+attacks too early. "Harder" is not always "better", which is also a useful hint for you.
+
+**The campaign tests** also check that level ids are unique and that difficulty never goes
+down from one level to the next. Adding a sixth level means writing a JSON file and one
+import line; the tests tell you if it is broken or unwinnable.
+
+## Step 31. Screens around the game (`src/ui/`, `main.ts`)
+
+**HTML over the canvas, not text drawn on the canvas.** The HUD (level name, Restart) and
+the cards (Start, Level cleared, Overrun) are normal HTML elements positioned on top of the
+canvas with CSS. HTML gives real buttons for free: keyboard focus, Enter and Space, screen
+readers, sharp text at any zoom. The canvas stays for the board, where we need every pixel.
+
+`Screens.show({ eyebrow, title, lines, buttons })` builds a card with
+`document.createElement` and **`textContent`, never `innerHTML`**. Level names and hints
+come from data files; with `textContent` a hint like `<img onerror=...>` is shown as text,
+never run as code. That is the same rule as parameterised SQL queries.
+
+**The screen flow is a small state machine**, written down in `main.ts`:
+
+```
+intro ──Start──► playing ──► won  ──Next level──► intro (next level)
+                    │
+                    └──────► lost ──Try again───► playing (same level)
+```
+
+A single `paused` flag implements it: while a card is open, the loop still renders (you see
+the board behind the card) but skips `stepMatch`, and input commands are dropped. When the
+outcome changes, `main.ts` opens the right card. **R** or the Restart button reloads the
+level from its definition, which is why `createMatch` always builds a fresh world.
+
+**Saved progress (`progress.ts`)** keeps the ids of cleared levels in `localStorage`, the
+browser's small key/value store per site. It survives reloads and also works in the later
+PWA and app versions. Reading is defensive: private browsing can block storage, and an
+older version may have saved a different shape, so anything unexpected falls back to
+"nothing cleared" instead of crashing. The key ends in `.v1` so a future format can use a
+new key. On start, the game opens the first level you have not cleared.
+
+**Testing helpers in the URL:** `?level=4` jumps to a level, `?autoplay=hard` lets the AI
+play your side. The second one is the same `autoplayPlayer` option the tests use, exposed
+for free: being able to watch your own AI play is the quickest way to spot silly moves.
+
+## Step 32. Small polish and the numbers
+
+- **Tentacle lanes (`geometry.ts`).** When two cells attack each other, both tentacles lay
+  on the same line and hid each other. `tentacleLane` shifts a tentacle 5 units to its right
+  when an opposite one exists, like two-way traffic. Hit testing uses the same shift, so you
+  can still tap your own one.
+- **`tentacleCost(from, to)`** in `energy.ts`: the AI and later the UI both need to know what
+  a tentacle will cost before it is grown.
+- **Tests:** 45 new, 77 in total, still under a second. New files: `ai.test.ts` (each rule,
+  determinism, every AI command is accepted by `applyCommand`, reaction timing),
+  `level.test.ts` (validation errors, campaign checks, the simulations), `match.test.ts`
+  (outcome, freezing, rejected commands, the AI's first move).
+- The production build was played in headless Chrome by a script: start level 1, drag two
+  tentacles, watch level 1 won by autoplay, click Next level, lose level 5 by doing nothing,
+  press R. No console errors; the README screenshot comes from that run.
+
 ---
 
 ## What to try next (to learn by changing things)
+
+1. Open `http://localhost:5173/?level=3&autoplay=easy` and watch the easy AI lose Halo. Then
+   try `autoplay=normal`. Pause the game in DevTools (F8) at an odd move and work out which
+   rule in `planMoves` produced it.
+2. Make your own level: copy `01-first-light.json` to `06-mine.json`, change it, add it to
+   `levels/index.ts`, run `npm test`. Put two cells on top of each other on purpose and read
+   the error. Then make the level unwinnable (give the enemy far more energy) and see which
+   test catches it.
+3. Change `normal.thinkInterval` in `AI_PROFILES` from `1.5` to `0.5` and play level 2.
+   Then run `npm test`: did any level become unwinnable?
+4. In `canWin`, remove `joiners` from the attacker count and run the tests. Read which ones
+   fail, and connect it to the story in Step 30.
+5. Give the AI a new rule in `Planner`, for example "never attack a cell bigger than mine"
+   or "always keep one slot free". Write the test first in `ai.test.ts`, watch it fail,
+   then implement it.
+
+<details>
+<summary>Milestone 2 exercises (still worth doing)</summary>
 
 1. Change `TENTACLE_FLOW_RATE` to `6` in `src/game/constants.ts` and play. Then run `npm test`:
    everything still passes, because the tests use the constant. Now change the `min` in
@@ -517,15 +866,15 @@ console errors; the README screenshot comes from that run.
 4. Add a fourth command, for example `{ type: 'cutAll', cell: CellId }`. Add it to the
    `Command` union only, run `npm run typecheck`, and read the error the `satisfies never`
    line produces. Then implement it.
-5. Think about Milestone 3: an enemy AI only needs to look at the `World` and return
-   `Command`s. Which simple rule would you start with?
+
+</details>
 
 <details>
 <summary>Milestone 1 exercises (still worth doing)</summary>
 
 1. Change `TENTACLE_GROWTH_SPEED` in `src/game/constants.ts` and watch the dev server update.
    Then run `npm test` and see which test fails and why.
-2. Add a third cell in `createDemoWorld()` (`src/game/world.ts`) and connect to it.
+2. Add a cell to a level file in `src/game/levels/` and connect to it.
 3. Set `FIXED_DT` to `1 / 10` in `src/engine/timestep.ts`. The simulation now ticks only
    10 times a second, yet growth still looks smooth, thanks to interpolation. Then pass `1`
    instead of `alpha` to `renderer.render` in `main.ts` and watch the 10 Hz jumps appear.

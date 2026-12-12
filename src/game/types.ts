@@ -10,7 +10,11 @@ export interface Vec2 {
 export type CellId = number;
 export type TentacleId = number;
 
-export type Owner = 'player' | 'enemy' | 'neutral';
+/** A side that plays: issues commands, can win or lose. */
+export type Faction = 'player' | 'enemy';
+
+/** Who a cell belongs to. Neutral cells belong to nobody and never act. */
+export type Owner = Faction | 'neutral';
 
 export interface Cell {
   id: CellId;

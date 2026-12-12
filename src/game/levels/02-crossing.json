@@ -1,0 +1,71 @@
+{
+  "id": "crossing",
+  "name": "The Crossing",
+  "hint": "The big cell in the middle is worth the trip. Whoever holds it holds the board.",
+  "difficulty": "normal",
+  "cells": [
+    {
+      "x": 130,
+      "y": 420,
+      "radius": 40,
+      "owner": "player",
+      "energy": 40
+    },
+    {
+      "x": 830,
+      "y": 120,
+      "radius": 40,
+      "owner": "enemy",
+      "energy": 40
+    },
+    {
+      "x": 480,
+      "y": 270,
+      "radius": 40,
+      "owner": "neutral",
+      "energy": 30
+    },
+    {
+      "x": 300,
+      "y": 250,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 8
+    },
+    {
+      "x": 660,
+      "y": 290,
+      "radius": 24,
+      "owner": "neutral",
+      "energy": 8
+    },
+    {
+      "x": 480,
+      "y": 430,
+      "radius": 28,
+      "owner": "neutral",
+      "energy": 14
+    },
+    {
+      "x": 480,
+      "y": 110,
+      "radius": 28,
+      "owner": "neutral",
+      "energy": 14
+    },
+    {
+      "x": 250,
+      "y": 100,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 6
+    },
+    {
+      "x": 710,
+      "y": 440,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 6
+    }
+  ]
+}

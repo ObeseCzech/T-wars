@@ -4,7 +4,7 @@ An original real-time strategy game about cells that grow energy and reach for e
 with tentacles. Built from scratch in **TypeScript + HTML Canvas**, bundled with **Vite**,
 no game engine, so every part of the game is code you can read.
 
-![Milestone 2](docs/milestone-2.png)
+![Milestone 3](docs/milestone-3.png)
 
 ## Requirements
 
@@ -21,7 +21,8 @@ npm install        # once, downloads the dev tools into node_modules/
 npm run dev        # starts the dev server, open the URL it prints (http://localhost:5173)
 ```
 
-**How to play (Milestone 2 sandbox):**
+**How to play:** take every orange (enemy) cell before the enemy takes all of yours.
+Five levels, from easy to hard; the game remembers which ones you have cleared.
 
 - **Drag** from one of your teal cells to any other cell to grow a tentacle. Growing costs
   energy (the number in the cell).
@@ -29,6 +30,10 @@ npm run dev        # starts the dev server, open the URL it prints (http://local
   (neutral) or orange (enemy) cells it **drains** them. At zero the cell becomes yours.
 - **Tap** one of your tentacles to cut it. It retracts and the energy you spent on it comes back.
 - Bigger cells hold more energy and regenerate faster. Neutral cells never regenerate.
+- The enemy plays by exactly the same rules. **R** or the Restart button restarts the level.
+
+**Testing helpers** (add to the URL): `?level=3` jumps to level 3, `?autoplay=hard` lets the
+computer play your side so you can watch a level (`easy`, `normal` or `hard`).
 
 ## Scripts
 
@@ -48,10 +53,12 @@ npm run dev        # starts the dev server, open the URL it prints (http://local
 
 ```
 src/
-  game/      Pure game logic: state, rules, simulation. No browser APIs (lint enforces it).
+  game/      Pure game logic: state, rules, AI, levels. No browser APIs (lint enforces it).
+    levels/  One JSON file per level, plus index.ts with the play order.
   engine/    The game loop and fixed-timestep math.
   render/    Draws the world onto the canvas. Reads state, never changes it.
   input/     Turns mouse/touch into game commands.
+  ui/        HTML screens over the canvas (HUD, start/win/lose cards) and saved progress.
   main.ts    Wires the layers together.
 docs/        Walkthrough and screenshots.
 ```
@@ -64,5 +71,6 @@ the project is built this way.
 1. **Milestone 1 (done):** loop, two cells, drag to grow a tentacle.
 2. **Milestone 2 (done):** energy rules: regeneration, tentacle cost, feeding, attacking,
    capture, cutting.
-3. **Milestone 3:** enemy AI and a level format with several levels.
+3. **Milestone 3 (done):** enemy AI with three difficulties, win and lose screens, five
+   levels stored as JSON files, saved progress.
 4. Later: PWA (installable, offline), then optionally Tauri (desktop) or Capacitor (mobile).

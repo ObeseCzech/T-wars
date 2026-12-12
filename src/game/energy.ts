@@ -1,4 +1,10 @@
-import { CAPACITY_PER_RADIUS, REGEN_PER_RADIUS, TENTACLE_FLOW_RATE } from './constants.ts';
+import {
+  CAPACITY_PER_RADIUS,
+  REGEN_PER_RADIUS,
+  TENTACLE_COST_PER_UNIT,
+  TENTACLE_FLOW_RATE,
+} from './constants.ts';
+import { edgeDistance } from './geometry.ts';
 import type { Cell, Tentacle, World } from './types.ts';
 
 // Energy rules. Everything that changes a cell's energy goes through this file,
@@ -12,6 +18,11 @@ export function cellCapacity(cell: Cell): number {
 /** Energy per second the cell regains on its own. Neutral cells do not regenerate. */
 export function cellRegenRate(cell: Cell): number {
   return cell.owner === 'neutral' ? 0 : cell.radius * REGEN_PER_RADIUS;
+}
+
+/** Energy it costs to grow a tentacle all the way from one cell to another. */
+export function tentacleCost(from: Cell, to: Cell): number {
+  return edgeDistance(from, to) * TENTACLE_COST_PER_UNIT;
 }
 
 /**

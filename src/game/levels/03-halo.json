@@ -1,0 +1,71 @@
+{
+  "id": "halo",
+  "name": "Halo",
+  "hint": "Two tentacles empty a cell twice as fast. Gang up on the cells you need.",
+  "difficulty": "normal",
+  "cells": [
+    {
+      "x": 110,
+      "y": 270,
+      "radius": 36,
+      "owner": "player",
+      "energy": 40
+    },
+    {
+      "x": 850,
+      "y": 270,
+      "radius": 36,
+      "owner": "enemy",
+      "energy": 40
+    },
+    {
+      "x": 480,
+      "y": 270,
+      "radius": 50,
+      "owner": "neutral",
+      "energy": 60
+    },
+    {
+      "x": 310,
+      "y": 270,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 395,
+      "y": 123,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 565,
+      "y": 123,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 650,
+      "y": 270,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 565,
+      "y": 417,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 10
+    },
+    {
+      "x": 395,
+      "y": 417,
+      "radius": 22,
+      "owner": "neutral",
+      "energy": 10
+    }
+  ]
+}
