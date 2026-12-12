@@ -1,0 +1,60 @@
+# Filament (working title)
+
+An original real-time strategy game about cells that grow energy and reach for each other
+with tentacles. Built from scratch in **TypeScript + HTML Canvas**, bundled with **Vite**,
+no game engine, so every part of the game is code you can read.
+
+![Milestone 1](docs/milestone-1.png)
+
+## Requirements
+
+- **Node.js 22.12 or newer** (LTS). Check with `node -v`. Install from <https://nodejs.org>
+  or with `winget install OpenJS.NodeJS.LTS` on Windows.
+- **Git**.
+- Recommended editor: **VS Code**. It will offer the extensions listed in
+  `.vscode/extensions.json` (ESLint, Prettier, Vitest) when you open the folder.
+
+## Run it
+
+```bash
+npm install        # once, downloads the dev tools into node_modules/
+npm run dev        # starts the dev server, open the URL it prints (http://localhost:5173)
+```
+
+Drag from the teal cell to the grey cell. A tentacle grows and attaches.
+
+## Scripts
+
+| Command              | What it does                                                    |
+| -------------------- | --------------------------------------------------------------- |
+| `npm run dev`        | Dev server with hot reload: save a file, the browser updates.   |
+| `npm run build`      | Type-checks, then builds an optimised static site into `dist/`. |
+| `npm run preview`    | Serves `dist/` locally, to test the production build.           |
+| `npm test`           | Runs the unit tests once.                                       |
+| `npm run test:watch` | Re-runs tests on every save.                                    |
+| `npm run typecheck`  | TypeScript compiler, no output files, errors only.              |
+| `npm run lint`       | ESLint: bug patterns and architecture rules.                    |
+| `npm run format`     | Prettier rewrites files into the house style.                   |
+| `npm run check`      | Everything above that verifies. Run it before every commit.     |
+
+## Project layout
+
+```
+src/
+  game/      Pure game logic: state, rules, simulation. No browser APIs (lint enforces it).
+  engine/    The game loop and fixed-timestep math.
+  render/    Draws the world onto the canvas. Reads state, never changes it.
+  input/     Turns mouse/touch into game commands.
+  main.ts    Wires the layers together.
+docs/        Walkthrough and screenshots.
+```
+
+See [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) for a step-by-step explanation of how and why
+the project is built this way.
+
+## Roadmap
+
+1. **Milestone 1 (done):** loop, two cells, drag to grow a tentacle.
+2. **Milestone 2:** energy rules: regeneration, tentacle cost, feeding, attacking, capture.
+3. **Milestone 3:** enemy AI and a level format with several levels.
+4. Later: PWA (installable, offline), then optionally Tauri (desktop) or Capacitor (mobile).

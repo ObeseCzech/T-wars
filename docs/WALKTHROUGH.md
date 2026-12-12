@@ -1,0 +1,279 @@
+# Walkthrough: how this project was set up, and why
+
+This document explains every step taken to build the starter project, in the order it
+happened. Each step says **what** was done and **why**. Read it next to the code.
+
+---
+
+## Step 1. Pick the tools
+
+| Tool                              | Role                   | Why this one                                                                                                                                                              |
+| --------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **TypeScript 6.0**                | Language               | JavaScript with types. The compiler catches typos, wrong arguments and missing cases before you run the game. Pinned to 6.0 because the linter does not support TS 7 yet. |
+| **HTML Canvas 2D**                | Drawing                | A bitmap you draw on with code (`arc`, `lineTo`, `fillText`). No engine, so you learn what an engine normally hides.                                                      |
+| **Vite 8**                        | Dev server and bundler | Instant start, hot reload on save, and `npm run build` produces a static folder that can be hosted anywhere or wrapped as a PWA / Tauri / Capacitor app later.            |
+| **Vitest 5**                      | Unit tests             | Shares Vite's config, so tests compile TypeScript the same way the game does. Fast and Jest-compatible.                                                                   |
+| **ESLint 10 + typescript-eslint** | Linter                 | Finds bug patterns the compiler allows, and enforces our architecture rule (see Step 4).                                                                                  |
+| **Prettier**                      | Formatter              | Decides formatting so you never have to. Diffs show logic changes, not whitespace.                                                                                        |
+
+All of these are **devDependencies**: they are needed to build, not to play. The final game
+ships zero third-party runtime code (the built JavaScript is about 6 KB).
+
+Versions are pinned exactly (`--save-exact`) and `package-lock.json` is committed, so
+`npm install` on another machine installs the same versions. Think of it like pinning a
+module version in a production PowerShell script.
+
+## Step 2. Create the scaffold (configuration files)
+
+`create-vite` could generate this, but writing it by hand shows what each file does:
+
+- **`package.json`**: project name, `"type": "module"` (modern `import`/`export` syntax),
+  and the `scripts` you run with `npm run <name>`. `npm run check` chains typecheck, lint,
+  format check and tests: the one command to run before committing.
+- **`index.html`**: the page. It holds one `<canvas>` and loads `src/main.ts`. Vite
+  compiles the TypeScript on the fly in dev, and bundles it on build.
+- **`tsconfig.json`**: TypeScript settings. Beyond `strict`, it turns on:
+  - `noUncheckedIndexedAccess`: `array[i]` is typed as "maybe undefined", because it can be.
+  - `exactOptionalPropertyTypes`: an optional property and "set to undefined" are different.
+  - `noUnusedLocals` / `noUnusedParameters`: dead code is an error.
+  - `verbatimModuleSyntax`: type-only imports must say `import type`, so they disappear
+    cleanly from the output.
+
+  These are stricter than most tutorials. They cost a little typing now and save hours of
+  debugging later.
+
+- **`vite.config.ts`**: `base: './'` makes the built game use relative paths, so `dist/` works
+  from any folder, any web sub-path, or inside a desktop/mobile wrapper. The `test` section
+  configures Vitest in the same file.
+- **`eslint.config.js`**: recommended + `strictTypeChecked` rules (the linter asks the
+  TypeScript compiler about types), Prettier compatibility, and the architecture guard.
+- **`.prettierrc.json`, `.editorconfig`, `.gitattributes`**: consistent formatting and LF line
+  endings, so Windows and Linux checkouts produce identical files.
+- **`.gitignore`**: keeps `node_modules/` (downloaded tools) and `dist/` (build output) out of git.
+  Both can always be regenerated.
+- **`.nvmrc`**: says which Node version the project expects.
+- **`.vscode/extensions.json`**: VS Code suggests the right extensions when you open the folder.
+
+## Step 3. Separate the code into layers
+
+```
+src/game/     state + rules     ← knows nothing about the browser
+src/engine/   game loop         ← knows about time
+src/render/   drawing           ← reads game state, never changes it
+src/input/    mouse/touch       ← produces commands, never changes state directly
+src/main.ts   composition root  ← the only file that knows all the others
+```
+
+Data flows one way:
+
+```
+pointer event ──► input ──► Command ──► queue ──► game logic (fixed step) ──► World state
+                                                                                  │
+                                       screen ◄── renderer (reads) ◄──────────────┘
+```
+
+**Why this matters for a game:**
+
+- **Testability.** `src/game` is plain TypeScript. The tests run it in Node with no browser.
+- **AI and replays.** The enemy AI (Milestone 3) will send the same `Command` objects the
+  mouse does. Recording the commands and their tick numbers is a full replay of a match.
+- **Portability.** The same logic can later run in a Web Worker, on a server for multiplayer,
+  or inside a native wrapper. Only `render` and `input` are browser-specific.
+
+## Step 4. Make the architecture enforce itself
+
+Rules that live only in a document get broken. `eslint.config.js` has a block that applies
+only to `src/game/**`:
+
+- `no-restricted-imports` fails lint if game logic imports from `render`, `input` or `engine`.
+- `no-restricted-globals` fails lint on `window`, `document` or `requestAnimationFrame`.
+
+Test it yourself: add `export const x = document.title;` to any file in `src/game`, run
+`npm run lint`, and see it fail. This is the code equivalent of a Conditional Access policy:
+a guardrail instead of a guideline.
+
+## Step 5. Model the game state as plain data (`src/game/types.ts`)
+
+- `Cell`: id, position, radius, owner (`player` / `enemy` / `neutral`), energy.
+- `Tentacle`: from, to, current `length`, `prevLength`, and a `state`.
+- `World`: the whole game: size, cells, tentacles, simulated time.
+- `Command`: a request to change the world, e.g. `{ type: 'connect', from: 1, to: 2 }`.
+
+Plain objects instead of classes with hidden internals: they are easy to inspect in the
+debugger, compare in tests, and later save with `JSON.stringify` (save games, level files).
+
+**State machine.** A tentacle is `growing` until it reaches the target, then `attached`.
+Typing `state` as a union (`'growing' | 'attached'`) means TypeScript rejects typos such as
+`'atached'`, and when Milestone 2 adds `'retracting'`, the compiler points at every place that
+needs to handle it. Most game entities are small state machines like this.
+
+The world size is fixed at **960 × 540 world units**. The game logic never deals with pixels.
+The renderer scales that board to whatever screen it is on (Step 9).
+
+## Step 6. Game rules (`commands.ts`, `update.ts`, `geometry.ts`)
+
+**`applyCommand`** validates and applies a command:
+
+- both cells exist, they are different, the source belongs to the player, no duplicate
+  tentacle. If any rule fails it returns `{ ok: false, reason }` instead of throwing. A
+  rejected move is a normal event in a game, not an error.
+- Validation lives in the game layer, not in input code. The rules hold no matter who sends
+  the command: mouse, touch, AI or network.
+
+**`update(world, dt)`** advances the simulation by exactly `dt` seconds:
+
+- for each growing tentacle: `length += speed × dt`, capped at the edge-to-edge distance
+  between the two cells. When it reaches it, `state = 'attached'`.
+- Before changing `length` it stores `prevLength`. The renderer needs both (Step 8).
+
+**Mutation.** `update` changes the world in place rather than returning a new copy. In
+business code immutability is often preferred; in games, state changes 60 times a second and
+creating thousands of objects per second makes the garbage collector pause the game. Mutate
+inside the simulation, keep everything else read-only.
+
+`geometry.ts` holds the maths: distance, "is this point inside this circle" (hit testing for
+clicks), edge-to-edge distance, and linear interpolation (`lerp`) between two points.
+
+## Step 7. The game loop (`src/engine/`)
+
+This is the core game-dev concept.
+
+A business app reacts to events: click, request, done. A game must also **keep running with
+no input**: tentacles grow, energy regenerates, the enemy thinks. So every game has a loop:
+
+```
+forever:
+    read input
+    update the simulation
+    draw the screen
+```
+
+In the browser we don't write `while (true)` (it would freeze the tab). Instead we call
+`requestAnimationFrame(callback)`, which asks the browser to call us once just before the next
+screen refresh, about 60 times a second. Each callback schedules the next one.
+
+**The problem: frame rate is not constant.** A 60 Hz laptop calls us every 16.7 ms, a 144 Hz
+monitor every 6.9 ms, a busy machine every 40 ms. If we moved a tentacle by "3 pixels per
+frame", it would grow 2.4× faster on the 144 Hz monitor. Multiplying by the elapsed time
+("variable timestep") fixes speed, but results still differ slightly between machines,
+collisions get missed on long frames, and replays break.
+
+**The fix: fixed timestep with an accumulator** (`timestep.ts`). The simulation always advances
+in steps of exactly 1/60 s. Real elapsed time goes into an accumulator ("time owed to the
+simulation"), and we run as many whole steps as fit:
+
+```
+frame arrives, 10 ms since last frame → accumulator = 10 ms  → 0 steps (need 16.7)
+frame arrives, 10 ms later            → accumulator = 20 ms  → 1 step, 3.3 ms left over
+frame arrives, 40 ms later (lag)      → accumulator = 43.3 ms → 2 steps, 10 ms left over
+```
+
+Every machine runs the same number of steps per real second, with the same `dt`, so the
+game behaves identically everywhere. The test `simulates the same total time regardless of
+frame rate` proves it for 30, 60 and 144 Hz.
+
+**Spiral of death.** If you switch tabs for 10 seconds, the browser pauses
+`requestAnimationFrame`. On return the accumulator would demand 600 catch-up steps in one
+frame. That frame takes long, so the next one owes even more, and the game freezes.
+`MAX_FRAME_TIME = 0.25 s` caps how much time one frame can feed in. The game effectively
+pauses while hidden, which is what players expect.
+
+**Interpolation (`alpha`).** After the steps, some time is left over (e.g. 10 ms out of
+16.7). `alpha = leftover / dt` (0.6 here) says how far we are toward the next step. On a
+144 Hz screen most frames run zero steps, so without help the tentacle would visibly
+"stutter" in 60 Hz jumps. The renderer draws `prevLength + (length − prevLength) × alpha`,
+which blends between the last two simulated states and looks smooth at any refresh rate.
+
+`timestep.ts` is pure maths and fully unit tested. `loop.ts` is the thin browser wrapper
+around it. Same pattern as the game layer: keep the hard logic away from the platform API.
+
+Further reading, the classic article on this: "Fix Your Timestep!" by Glenn Fiedler
+(gafferongames.com).
+
+## Step 8. Drawing (`src/render/renderer.ts`)
+
+Each frame, the renderer:
+
+1. **Clears** the whole canvas with the background colour. Canvas has no "objects" you move
+   around; you repaint everything every frame. This is called **immediate mode** rendering.
+2. **Sets a transform** so that from then on it draws in world units (960 × 540) and the
+   canvas scales them to screen pixels.
+3. Draws in **back-to-front order** (the "painter's algorithm"): grid, tentacles, the dashed
+   drag preview, then cells on top, so tentacles appear to come out from under the cells.
+
+**Sharp on high-DPI screens.** On a phone or Retina display `devicePixelRatio` is 2 or 3: one
+CSS pixel is several physical pixels. `resize()` makes the canvas's internal bitmap that many
+times larger than its CSS size, and the transform multiplies by the same ratio. Without this
+the game looks blurry on every modern phone.
+
+The renderer only **reads** the world. You could delete it and the simulation would still run.
+
+## Step 9. Screen to world coordinates (`src/render/viewport.ts`)
+
+The board is 16:9; a browser window can be any shape. `fitViewport` chooses one uniform scale
+(so circles stay round) and centres the board with empty bars on the sides or top/bottom
+("letterboxing"). `screenToWorld` does the reverse for input: it turns the pixel you clicked
+into a world position. Both are pure functions with tests.
+
+## Step 10. Input (`src/input/pointer.ts`)
+
+- **Pointer Events** (`pointerdown/move/up/cancel`) handle mouse, touch and pen with one code
+  path, so the game already works on a phone. CSS `touch-action: none` stops the browser from
+  scrolling or zooming when you drag on a touchscreen.
+- **Down** on a player cell starts a drag. `setPointerCapture` keeps the events coming even if
+  the pointer leaves the canvas, so a drag can never get stuck.
+- **Move** updates the drag position; the renderer draws the dashed preview line from it.
+- **Up** over a different cell dispatches a `connect` command. Released anywhere else, the
+  drag is simply cancelled.
+- All listeners are registered with an `AbortController` signal, so `dispose()` removes them in
+  one call.
+
+Input decides what the player **meant**. Whether it is allowed is the game layer's decision.
+
+## Step 11. Wire it together (`src/main.ts`)
+
+The composition root creates the world, renderer and input, then starts the loop:
+
+- Commands from input go into a **queue**. At the start of each fixed update the queue is
+  drained and applied. Input never changes state in the middle of a simulation step, so the
+  effect of a click lands on a predictable tick (important for replays and multiplayer).
+- Rejected commands are logged to the console in dev mode only (`import.meta.env.DEV`).
+- **Hot module replacement**: when you save a file during `npm run dev`, Vite swaps in the new
+  code without reloading the page. `import.meta.hot.dispose` stops the old loop and removes the
+  old listeners first, otherwise you would end up with two loops running at double speed.
+
+## Step 12. Tests (`*.test.ts`, next to the code they test)
+
+14 tests in three files:
+
+- `engine/timestep.test.ts`: one step per frame at 60 Hz; carrying leftover time at 120 Hz;
+  catch-up after a slow frame; the spiral-of-death clamp; same total steps at 30/60/144 Hz.
+- `game/tentacle.test.ts`: connect creates a growing tentacle; invalid connects are rejected
+  (self, enemy-owned source, unknown cell, duplicate); growth follows the speed constant;
+  the tentacle stops exactly at the target and becomes `attached` without overshooting.
+- `render/viewport.test.ts`: letterboxing and screen-to-world mapping.
+
+Tests drive the simulation by calling `update(world, 1/60)` in a loop. No browser, no
+waiting for real time: ten seconds of game time run in under a millisecond. This is the
+payoff of keeping game logic pure.
+
+The finished build was also run in headless Chrome: a scripted drag from the teal cell to
+the grey cell produced the tentacle shown in the README screenshot, with no console errors.
+
+## Step 13. Git
+
+`git init`, then one first commit containing everything except `node_modules/` and `dist/`.
+From here on, a good rhythm is: small change → `npm run check` → commit with a message that
+says why.
+
+---
+
+## What to try next (to learn by changing things)
+
+1. Change `TENTACLE_GROWTH_SPEED` in `src/game/constants.ts` and watch the dev server update.
+   Then run `npm test` and see which test fails and why.
+2. Add a third cell in `createDemoWorld()` (`src/game/world.ts`) and connect to it.
+3. Set `FIXED_DT` to `1 / 10` in `src/engine/timestep.ts`. The simulation now ticks only
+   10 times a second, yet growth still looks smooth, thanks to interpolation. Then pass `1`
+   instead of `alpha` to `renderer.render` in `main.ts` and watch the 10 Hz jumps appear.
+4. Read `update.ts` and think about Milestone 2: where would energy regeneration go?
