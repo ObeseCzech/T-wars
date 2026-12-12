@@ -1,9 +1,14 @@
 # Walkthrough: how this project was set up, and why
 
-This document explains every step taken to build the starter project, in the order it
-happened. Each step says **what** was done and **why**. Read it next to the code.
+This document explains every step taken to build the game, in the order it happened. Each
+step says **what** was done and **why**. Read it next to the code.
+
+- **Part 1 (Steps 1 to 13):** project setup and Milestone 1 (loop, cells, growing a tentacle).
+- **Part 2 (Steps 14 to 22):** Milestone 2, the energy rules.
 
 ---
+
+# Part 1: setup and Milestone 1
 
 ## Step 1. Pick the tools
 
@@ -268,7 +273,255 @@ says why.
 
 ---
 
+# Part 2: Milestone 2, energy rules
+
+Milestone 1 drew a tentacle. Milestone 2 turns it into a game: energy is now a resource you
+earn, spend and fight over. Almost all of the work happens in `src/game`, the pure logic
+layer, and almost every rule has a unit test. The renderer and input got small additions.
+
+## Step 14. Design the rules on paper first
+
+Before writing code, the rules were written down as plain sentences. If you cannot state a
+rule in one sentence, you cannot test it either.
+
+1. Cells you or the enemy own **regenerate** energy every second, up to a **capacity**.
+   Neutral (grey) cells never regenerate.
+2. Bigger cells hold more and regenerate faster. Both are derived from the radius.
+3. **Growing** a tentacle costs energy per unit of length. If the cell runs dry, the tentacle
+   waits and resumes when the cell has regenerated enough.
+4. An **attached** tentacle moves a fixed amount of energy per second from source to target.
+   Into a friendly cell it **feeds**; into any other cell it **drains**.
+5. A cell drained below zero is **captured**: it changes owner, and the overshoot becomes its
+   new energy.
+6. A captured cell's own tentacles **retract**, and their invested energy returns to the cell
+   (which now belongs to the attacker: a small reward for capturing).
+7. The player can **cut** their own tentacle. It retracts and refunds everything invested.
+8. A cell can have at most 3 tentacles.
+
+**Why rule 4 drains the source.** A tentacle never creates energy, it only moves it. So a cell
+with three tentacles out runs dry quickly, and from then on it can only pass on what it
+regenerates. That one rule creates most of the strategy: where to spend, when to stop feeding,
+when to cut. In the README screenshot the big cell sits at 0 for exactly this reason.
+
+These rules are our own design for this game. The balance numbers were picked to make a
+first capture take a few seconds, not taken from any other game.
+
+## Step 15. Put every balance number in one place (`constants.ts`)
+
+| Constant                 | Value | Meaning                                         |
+| ------------------------ | ----: | ----------------------------------------------- |
+| `TENTACLE_GROWTH_SPEED`  |   180 | world units per second while growing            |
+| `TENTACLE_RETRACT_SPEED` |   360 | retracting is twice as fast, mistakes are cheap |
+| `TENTACLE_COST_PER_UNIT` |  0.05 | 1 energy per 20 units of tentacle               |
+| `TENTACLE_FLOW_RATE`     |     3 | energy per second along an attached tentacle    |
+| `MAX_TENTACLES_PER_CELL` |     3 | tentacle slots per cell                         |
+| `CAPACITY_PER_RADIUS`    |     2 | a radius-40 cell holds 80                       |
+| `REGEN_PER_RADIUS`       |  0.03 | a radius-40 cell regains 1.2 per second         |
+
+**Why constants, and why derived from the radius.** Balancing a game is mostly changing
+numbers and playing again. With every number named in one file, that is a one-line change,
+and the tests import the same constants, so they keep checking the _rule_ (for example "the
+target gains exactly `TENTACLE_FLOW_RATE` per second") instead of a hard-coded `3` that would
+break the moment you tune it.
+
+Capacity and regeneration are _computed_ from the radius (`cellCapacity`, `cellRegenRate` in
+`energy.ts`) rather than stored on each cell. Less data means fewer ways for data to disagree
+(a tiny cell with a huge capacity), and level files in Milestone 3 stay short: position,
+size, owner, starting energy.
+
+A quick sanity check of the numbers: the demo board's first neutral cell is 213 units away.
+Reaching it costs about 11 energy and takes 1.2 seconds; it holds 8, so with a flow of 3 per
+second it is yours roughly 4 seconds after you start dragging. A throwaway script that played
+the whole demo board by itself took about 50 seconds to capture everything, which feels right
+for a sandbox.
+
+## Step 16. One file owns energy (`energy.ts`)
+
+Every change to a cell's energy goes through a few small functions:
+
+- **`addEnergy(cell, amount)`** adds, capped at capacity, and **returns how much was actually
+  added**. Returning the real amount matters: when feeding a full cell, the source is charged
+  only what the target accepted, so energy is never silently thrown away.
+- **`regenerate(world, dt)`** gives every cell `cellRegenRate(cell) × dt`. Neutral cells have
+  rate 0, so there is no special case.
+- **`flow(world, source, target, dt)`** moves `min(FLOW_RATE × dt, source.energy)`. The `min`
+  is rule 4: you cannot send what you do not have. Same owner: feed through `addEnergy`.
+  Different owner: subtract from both, and call `capture` if the target went below zero.
+- **`capture(world, cell, newOwner)`** flips the owner, turns the negative energy into the
+  positive overshoot, and starts retracting the cell's own tentacles.
+- **`retract(tentacle)`** just sets the state. The refund happens in `update` (next step).
+
+**Why one file.** When a bug report says "energy appeared from nowhere", there is exactly one
+file to read. It is the same idea as having one module own all writes to a database table.
+
+**Energy conservation** is a useful property to keep in mind: apart from regeneration (energy
+in) and full cells refusing feeds, energy only ever _moves_: cell to tentacle when growing,
+tentacle to cell when retracting, cell to cell when flowing. The cut test checks this exactly:
+after a cut, the cell has its starting energy plus regeneration, nothing lost.
+
+## Step 17. The tick order is a rule (`update.ts`)
+
+`update(world, dt)` now runs four phases, always in this order:
+
+```
+1. prevLength = length          (for render interpolation, Step 7)
+2. regenerate all cells
+3. grow / retract tentacles     (pay for growth, refund retraction)
+   then remove tentacles that finished retracting
+4. flow along attached tentacles (feed, drain, capture)
+```
+
+**Why the order matters.** Regenerating _before_ growing means a cell at 0 can still grow a
+tentacle a tiny bit every tick, paid by that tick's regeneration. Swap the phases and the
+behaviour changes subtly. Games define the order explicitly so it is the same on every machine,
+every tick, which is also what makes replays and multiplayer possible later.
+
+**Growth with a budget.** Each tick a tentacle grows by the smallest of three limits:
+
+```ts
+const step = Math.min(TENTACLE_GROWTH_SPEED * dt, remaining, affordable);
+```
+
+speed limit, distance left, and what the cell can pay for (`energy / cost per unit`). Writing
+"the smallest of all limits" as one `Math.min` is a common game pattern; it is much harder to
+get wrong than a chain of `if` statements. The cost goes from the cell into
+`tentacle.invested`, a new field that remembers what the tentacle is "worth".
+
+**Refunds without drift.** While retracting, the refund for each step is proportional to the
+length pulled back: `invested × (step / length)`. Floating-point maths is not exact (`0.1 + 0.2`
+is `0.30000000000000004` in JavaScript), so after hundreds of small steps a few millionths of
+energy could be lost or gained. The last step therefore refunds _whatever is left_ in
+`invested`, which makes the total exact. Similarly, `Math.max(0, energy − cost)` stops a cell
+from showing `-0.0000001`, and an attaching tentacle snaps to the exact target length.
+
+**Never delete from an array while looping over it.** Fully retracted tentacles are removed in
+a separate `filter` pass after the loop. Removing element _i_ inside a `for` loop shifts every
+later element one place left, so the loop silently skips the next tentacle. This bug exists in
+every language; the separate pass avoids it completely.
+
+**Capture during the flow loop** has the same problem in disguise: capturing a cell changes
+its tentacles. That is why `capture` only _marks_ them as `retracting` instead of deleting
+them. The flow loop skips non-attached tentacles, and phase 3 of the next tick does the rest.
+
+## Step 18. The tentacle state machine grows a state (`types.ts`)
+
+```
+growing ──(reaches target)──► attached
+   │                             │
+   └──(cut, or source captured)──┴──► retracting ──(length 0)──► removed
+```
+
+Adding `'retracting'` to the `TentacleState` union is the payoff promised in Step 5: the
+compiler accepted the new value only where we handled it, and the renderer can ask
+`tentacle.state === 'retracting'` with autocomplete.
+
+## Step 19. A second command, and exhaustive checking (`commands.ts`)
+
+`Command` is now `ConnectCommand | CutCommand`. Both have a `type` field with a different
+literal value. TypeScript calls this a **discriminated union**: inside `case 'cut':` it knows
+the command has a `tentacle` field and no `from`/`to`.
+
+```ts
+switch (command.type) {
+  case 'connect':
+    return connect(world, command);
+  case 'cut':
+    return cut(world, command);
+  default:
+    return command satisfies never;
+}
+```
+
+The `default` line is a compile-time safety net. `never` is the type with no values. If every
+case is handled, `command` has been narrowed down to `never` there and the line compiles. Add
+a third command type to the union and forget its `case`, and the build fails, pointing at this
+line. The compiler keeps a to-do list for you.
+
+New validation rules, same pattern as before (return a reason, never throw):
+
+- connect: **`no free tentacle slots`** when the source already has 3 tentacles.
+- cut: `unknown tentacle`, `tentacle is not yours`, `already retracting`.
+
+## Step 20. Showing energy (`renderer.ts`)
+
+- The **number** in each cell was already drawn in Milestone 1; it now changes.
+- An **inner disc** shows how full the cell is. Its _area_, not its radius, is proportional to
+  energy / capacity, so the radius is `r × √fill`. People judge circles by area: with a linear
+  radius a half-full cell would look only a quarter covered.
+- **Beads** move along the tentacle in the direction energy travels: toward the target while
+  growing or attached, back toward the source while retracting. That is how the player sees
+  flow without reading numbers.
+- A **retracting** tentacle is thinner and faded (`globalAlpha`), wrapped in
+  `ctx.save()` / `ctx.restore()` so the transparency does not leak into the next thing drawn.
+  Canvas state (colour, line width, alpha) is global to the context; save/restore is how you
+  keep changes local.
+- Tentacle start and tip are now calculated by `tentacleSegment()` in `geometry.ts`, shared
+  with hit testing (next step). One function, so what you see is exactly what you can tap.
+
+## Step 21. Cutting with a tap (`pointer.ts`, `geometry.ts`)
+
+On `pointerdown` the input first looks for a cell under the pointer (start a drag, as before).
+If there is no cell, it looks for a tentacle within 12 world units and sends a `cut` command.
+
+Hit testing a line needs **distance from a point to a segment** (`distanceToSegment`):
+project the point onto the line through the segment, clamp the projection to the segment's
+ends, and measure the distance to that closest point. The clamp matters: without it, tapping
+far beyond a tentacle's tip would still "hit" it because the infinite line passes there. The
+12-unit tolerance makes a 6-unit-wide tentacle comfortable to hit with a finger.
+
+Cells are checked first, so tapping a cell never cuts the tentacle underneath it. The input
+also skips tentacles that are not yours, but that is only to avoid pointless commands; the
+game layer checks ownership again (Step 6: input decides what the player _meant_, the game
+decides what is _allowed_).
+
+## Step 22. Tests for the rules (`energy.test.ts`)
+
+18 new tests, 32 in total. Each rule from Step 14 has at least one:
+
+- regeneration: radius-based rate; neutral cells stay still; stops at capacity.
+- growth cost: exactly `cost × length` invested; stalls at 0 energy and resumes on regeneration;
+  energy never goes negative.
+- flow: feeding adds exactly the flow rate; a full cell refuses (source keeps its energy);
+  draining a neutral cell captures it with the overshoot; an enemy that regenerates must be
+  out-paced (not captured at 90 % of the predicted time, captured shortly after); a source at
+  0 can only pass on its own regeneration.
+- capture: the captured cell's tentacle retracts and refunds into the new owner.
+- cut: full refund (energy conservation); unknown, foreign and already-retracting tentacles are
+  rejected.
+- slots: the fourth connect is refused.
+- hit testing: point-to-segment distance with clamping; a tap beyond the tip misses.
+
+**Testing state that commands cannot create yet.** The enemy has no AI, so no command can give
+it a tentacle. The capture test simply pushes one into `world.tentacles` directly. Because the
+world is plain data (Step 5), tests can build any situation they need in two lines.
+
+**Expressing expectations through the constants**, for example
+`expected = before + TENTACLE_FLOW_RATE + cellRegenRate(target)`, means the tests keep passing
+when you rebalance, and fail only when a rule actually breaks.
+
+Finally the production build was played in headless Chrome by a script: capture two neutral
+cells, attack the third from both, send a tentacle at the enemy and tap it to cut it. No
+console errors; the README screenshot comes from that run.
+
+---
+
 ## What to try next (to learn by changing things)
+
+1. Change `TENTACLE_FLOW_RATE` to `6` in `src/game/constants.ts` and play. Then run `npm test`:
+   everything still passes, because the tests use the constant. Now change the `min` in
+   `flow()` to ignore `source.energy` and see which tests fail, and why.
+2. Make neutral cells regenerate too (`cellRegenRate` in `energy.ts`). How does it change the
+   opening moves?
+3. In `update.ts`, swap phases 2 and 3 (grow before regenerate) and run the tests. One of them
+   notices. Work out which, and why the order matters.
+4. Add a fourth command, for example `{ type: 'cutAll', cell: CellId }`. Add it to the
+   `Command` union only, run `npm run typecheck`, and read the error the `satisfies never`
+   line produces. Then implement it.
+5. Think about Milestone 3: an enemy AI only needs to look at the `World` and return
+   `Command`s. Which simple rule would you start with?
+
+<details>
+<summary>Milestone 1 exercises (still worth doing)</summary>
 
 1. Change `TENTACLE_GROWTH_SPEED` in `src/game/constants.ts` and watch the dev server update.
    Then run `npm test` and see which test fails and why.
@@ -277,3 +530,5 @@ says why.
    10 times a second, yet growth still looks smooth, thanks to interpolation. Then pass `1`
    instead of `alpha` to `renderer.render` in `main.ts` and watch the 10 Hz jumps appear.
 4. Read `update.ts` and think about Milestone 2: where would energy regeneration go?
+
+</details>

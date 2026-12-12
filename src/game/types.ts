@@ -17,17 +17,22 @@ export interface Cell {
   pos: Vec2;
   radius: number;
   owner: Owner;
-  /** Not simulated yet; energy rules arrive in Milestone 2. */
+  /** Current energy. Capacity and regeneration are derived from the radius (see energy.ts). */
   energy: number;
 }
 
 /**
  * A tentacle is a small state machine:
- *   growing  -> it extends toward the target every tick
- *   attached -> it has reached the target cell
- * Later milestones add states such as "retracting" and "cut".
+ *
+ *   growing ──(reaches target)──► attached
+ *      │                             │
+ *      └──(cut, or source captured)──┴──► retracting ──(length 0)──► removed
+ *
+ *   growing    -> extends toward the target, paying energy per unit of length
+ *   attached   -> moves energy from source to target every tick
+ *   retracting -> shrinks back, refunding the energy that was invested in it
  */
-export type TentacleState = 'growing' | 'attached';
+export type TentacleState = 'growing' | 'attached' | 'retracting';
 
 export interface Tentacle {
   id: TentacleId;
@@ -38,6 +43,8 @@ export interface Tentacle {
   /** Length at the start of the latest tick. The renderer blends between the two. */
   prevLength: number;
   state: TentacleState;
+  /** Energy paid to grow this tentacle so far. Refunded to the source when it retracts. */
+  invested: number;
 }
 
 export interface World {
@@ -63,5 +70,14 @@ export interface ConnectCommand {
   to: CellId;
 }
 
-/** Union of all commands. Grows as features arrive, e.g. `ConnectCommand | CutCommand`. */
-export type Command = ConnectCommand;
+/** Pull a tentacle back. Its invested energy returns to the source cell. */
+export interface CutCommand {
+  type: 'cut';
+  tentacle: TentacleId;
+}
+
+/**
+ * Union of all commands. The `type` field is the "discriminant": checking it
+ * lets TypeScript narrow a Command to the exact interface (see applyCommand).
+ */
+export type Command = ConnectCommand | CutCommand;

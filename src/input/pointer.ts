@@ -1,4 +1,4 @@
-import { findCellAt } from '../game/index.ts';
+import { findCellAt, findTentacleAt, getCell } from '../game/index.ts';
 import type { CellId, Command, Vec2, World } from '../game/index.ts';
 import { screenToWorld, type Viewport } from '../render/viewport.ts';
 
@@ -17,8 +17,13 @@ export interface PointerInputOptions {
   dispatch: (command: Command) => void;
 }
 
+/** How close (in world units) a tap must land to a tentacle to count as hitting it. */
+const TENTACLE_HIT_TOLERANCE = 12;
+
 /**
- * Translates raw pointer events into game commands.
+ * Translates raw pointer events into game commands:
+ *   - drag from your cell to another cell -> connect
+ *   - tap on one of your tentacles         -> cut
  *
  * Pointer Events unify mouse, touch and pen, so the same code works on desktop
  * and on phones (important for the later Capacitor app). Input code decides only
@@ -80,12 +85,28 @@ export class PointerInput {
 
   private onDown(e: PointerEvent): void {
     const point = this.toWorld(e);
-    const cell = findCellAt(this.options.getWorld(), point);
-    if (cell?.owner !== 'player') return;
+    const world = this.options.getWorld();
+    const cell = findCellAt(world, point);
+    if (!cell) {
+      this.tryCut(world, point);
+      return;
+    }
+    if (cell.owner !== 'player') return;
     // Capture keeps delivering move/up events to the canvas even if the
     // pointer leaves it mid-drag, so a drag can never get "stuck".
     this.options.canvas.setPointerCapture(e.pointerId);
     this.drag = { fromCellId: cell.id, pointer: point };
+  }
+
+  /**
+   * Cells are checked first, so a tap on a cell never cuts a tentacle underneath it.
+   * Only your own tentacles are offered; the game layer re-checks ownership anyway.
+   */
+  private tryCut(world: World, point: Vec2): void {
+    const tentacle = findTentacleAt(world, point, TENTACLE_HIT_TOLERANCE);
+    if (!tentacle || tentacle.state === 'retracting') return;
+    if (getCell(world, tentacle.from)?.owner !== 'player') return;
+    this.options.dispatch({ type: 'cut', tentacle: tentacle.id });
   }
 
   private onMove(e: PointerEvent): void {

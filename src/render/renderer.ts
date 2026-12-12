@@ -1,4 +1,4 @@
-import { edgeDistance, getCell, lerpVec } from '../game/index.ts';
+import { cellCapacity, getCell, lerpVec, tentacleSegment } from '../game/index.ts';
 import type { Cell, Tentacle, Vec2, World } from '../game/index.ts';
 import type { DragState } from '../input/pointer.ts';
 import { palette } from './palette.ts';
@@ -89,6 +89,19 @@ export class Renderer {
     ctx.arc(cell.pos.x, cell.pos.y, cell.radius, 0, Math.PI * 2);
     ctx.fillStyle = `${color}33`; // same colour, ~20% opacity
     ctx.fill();
+
+    // Inner disc whose AREA is proportional to how full the cell is. Area, not radius:
+    // the eye judges circles by area, so a half-full cell should look half-covered.
+    const fill = Math.min(1, cell.energy / cellCapacity(cell));
+    if (fill > 0) {
+      ctx.beginPath();
+      ctx.arc(cell.pos.x, cell.pos.y, (cell.radius - 2) * Math.sqrt(fill), 0, Math.PI * 2);
+      ctx.fillStyle = `${color}66`; // ~40% opacity
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(cell.pos.x, cell.pos.y, cell.radius, 0, Math.PI * 2);
     ctx.lineWidth = 4;
     ctx.strokeStyle = color;
     ctx.stroke();
@@ -108,33 +121,39 @@ export class Renderer {
     // Interpolation: blend the previous and current length so growth looks
     // smooth even when the screen refreshes faster than the simulation ticks.
     const length = tentacle.prevLength + (tentacle.length - tentacle.prevLength) * alpha;
-    const gap = edgeDistance(from, to);
-    const total = gap + from.radius + to.radius;
-    if (total === 0) return;
+    const segment = tentacleSegment(from, to, length);
+    if (!segment || length <= 0) return;
+    const { start, tip } = segment;
 
-    const start = lerpVec(from.pos, to.pos, from.radius / total);
-    const tip = lerpVec(from.pos, to.pos, (from.radius + length) / total);
     const color = palette.owner[from.owner];
+    const retracting = tentacle.state === 'retracting';
     const { ctx } = this;
 
+    ctx.save();
+    // A retracting tentacle is drawn thinner and faded, so a cut is visible at a glance.
+    ctx.globalAlpha = retracting ? 0.45 : 1;
     ctx.lineCap = 'round';
     ctx.strokeStyle = color;
-    ctx.lineWidth = 6;
+    ctx.lineWidth = retracting ? 4 : 6;
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(tip.x, tip.y);
     ctx.stroke();
 
-    // Small beads along the tentacle, so it reads as "alive" rather than a plain line.
+    // Beads travel along the tentacle in the direction energy moves: toward the target
+    // while growing or attached, back toward the source while retracting. Moving beads
+    // on an attached tentacle are how the player "sees" the energy flow.
     const beadSpacing = 14;
-    const pulse = (world.time * 40) % beadSpacing;
+    const travel = (world.time * 40) % beadSpacing;
+    const pulse = retracting ? beadSpacing - travel : travel;
     ctx.fillStyle = palette.text;
     for (let d = pulse; d < length; d += beadSpacing) {
-      const p = lerpVec(from.pos, to.pos, (from.radius + d) / total);
+      const p = lerpVec(start, tip, d / length);
       ctx.beginPath();
       ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   private drawDragPreview(world: World, drag: DragState): void {
