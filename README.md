@@ -4,7 +4,7 @@ An original real-time strategy game about cells that grow energy and reach for e
 with tentacles. Built from scratch in **TypeScript + HTML Canvas**, bundled with **Vite**,
 no game engine, so every part of the game is code you can read.
 
-![Milestone 1](docs/milestone-1.png)
+![Milestone 2](docs/milestone-2.png)
 
 ## Requirements
 
@@ -21,7 +21,14 @@ npm install        # once, downloads the dev tools into node_modules/
 npm run dev        # starts the dev server, open the URL it prints (http://localhost:5173)
 ```
 
-Drag from the teal cell to the grey cell. A tentacle grows and attaches.
+**How to play (Milestone 2 sandbox):**
+
+- **Drag** from one of your teal cells to any other cell to grow a tentacle. Growing costs
+  energy (the number in the cell).
+- An attached tentacle pumps energy: into your own cells it **feeds** them, into grey
+  (neutral) or orange (enemy) cells it **drains** them. At zero the cell becomes yours.
+- **Tap** one of your tentacles to cut it. It retracts and the energy you spent on it comes back.
+- Bigger cells hold more energy and regenerate faster. Neutral cells never regenerate.
 
 ## Scripts
 
@@ -55,6 +62,7 @@ the project is built this way.
 ## Roadmap
 
 1. **Milestone 1 (done):** loop, two cells, drag to grow a tentacle.
-2. **Milestone 2:** energy rules: regeneration, tentacle cost, feeding, attacking, capture.
+2. **Milestone 2 (done):** energy rules: regeneration, tentacle cost, feeding, attacking,
+   capture, cutting.
 3. **Milestone 3:** enemy AI and a level format with several levels.
 4. Later: PWA (installable, offline), then optionally Tauri (desktop) or Capacitor (mobile).

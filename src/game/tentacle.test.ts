@@ -10,7 +10,7 @@ const DT = 1 / 60;
 
 function makeWorld(): World {
   const cells: Cell[] = [
-    { id: 1, pos: { x: 100, y: 100 }, radius: 20, owner: 'player', energy: 10 },
+    { id: 1, pos: { x: 100, y: 100 }, radius: 20, owner: 'player', energy: 40 },
     { id: 2, pos: { x: 400, y: 100 }, radius: 20, owner: 'neutral', energy: 10 },
   ];
   return createWorld(800, 600, cells);
