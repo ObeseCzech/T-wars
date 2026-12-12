@@ -93,7 +93,7 @@ describe('planMoves: expanding', () => {
 
   it('weighs attacking the opponent by aggression', () => {
     const world = createWorld(960, 540, [
-      cell(1, 480, 'enemy', 60),
+      cell(1, 480, 'enemy', 60, 60), // big enough to out-pace the player cell alone
       cell(2, 330, 'neutral', 5),
       cell(3, 630, 'player', 5),
     ]);
@@ -107,7 +107,7 @@ describe('planMoves: expanding', () => {
       createWorld(960, 540, [
         cell(1, 700, 'enemy', 0),
         cell(2, 300, 'enemy', 60),
-        cell(3, 500, 'player', 50, 40),
+        cell(3, 500, 'player', 50, 25), // two attackers out-pace it, one does not
         cell(4, 300, 'neutral', 20, 20, 90), // weaker prize at the same distance
       ]);
     // Alone, the neutral cell is the better deal.
@@ -148,8 +148,8 @@ describe('planMoves: defending', () => {
     const world = createWorld(960, 540, [
       cell(1, 100, 'enemy', 60),
       cell(2, 400, 'enemy', energyOf2),
-      cell(3, 700, 'player', 60),
-      cell(4, 700, 'player', 60, 30, 450),
+      cell(3, 700, 'player', 60, 50),
+      cell(4, 700, 'player', 60, 50, 450),
       cell(5, 400, 'neutral', 50, 20, 60),
     ]);
     world.tentacles.push(attached(1, 3, 2), attached(2, 4, 2));
@@ -169,9 +169,9 @@ describe('planMoves: defending', () => {
     expect(moves[0]).toEqual({ type: 'cut', tentacle: 9 });
   });
 
-  it('counters: a cell richer than its attacker sends a tentacle back to clash', () => {
+  it('counters: a cell bigger than its attacker sends a tentacle back to clash', () => {
     const world = siege(80);
-    get2(world).radius = 45; // room for 80 energy
+    get2(world).radius = 55; // bigger than the attackers (50), so it pushes harder
     const moves = planMoves(world, 'enemy', { ...plain, counters: true });
     expect(moves[0]).toEqual({ type: 'connect', from: 2, to: 3 });
   });

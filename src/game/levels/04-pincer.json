@@ -9,21 +9,21 @@
       "y": 270,
       "radius": 42,
       "owner": "player",
-      "energy": 70
+      "energy": 84
     },
     {
       "x": 100,
       "y": 270,
       "radius": 32,
       "owner": "enemy",
-      "energy": 36
+      "energy": 30
     },
     {
       "x": 860,
       "y": 270,
       "radius": 32,
       "owner": "enemy",
-      "energy": 36
+      "energy": 30
     },
     {
       "x": 480,

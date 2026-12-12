@@ -16,7 +16,7 @@ const level = parseLevel({
   hint: '-',
   difficulty: 'easy',
   cells: [
-    { x: 100, y: 270, radius: 30, owner: 'player', energy: 60 },
+    { x: 100, y: 270, radius: 45, owner: 'player', energy: 60 },
     { x: 260, y: 270, radius: 20, owner: 'enemy', energy: 1 },
   ],
 });
@@ -64,7 +64,9 @@ describe('stepMatch', () => {
     // A rich enemy next to an almost empty player cell: an attack it will surely make.
     const [player, enemy] = match.world.cells as [Cell, Cell];
     player.energy = 1;
-    enemy.energy = 40;
+    player.radius = 20;
+    enemy.radius = 60; // big enough that one tentacle out-paces the player's regeneration
+    enemy.energy = 100;
     const enemyTentacles = () => match.world.tentacles.filter((t) => t.from === 2).length;
     const enemyAi = match.ais[0];
     if (!enemyAi) throw new Error('match has no enemy AI');

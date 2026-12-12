@@ -1,12 +1,11 @@
 import {
   SEVERED_SPEED,
   TENTACLE_COST_PER_UNIT,
-  TENTACLE_FLOW_RATE,
   TENTACLE_GROWTH_SPEED,
   TENTACLE_RETRACT_SPEED,
   TENTACLE_UNITS_PER_ENERGY,
 } from './constants.ts';
-import { addEnergy, deliver, flow, regenerate, retract } from './energy.ts';
+import { addEnergy, deliver, flow, regenerate, retract, tentacleRate } from './energy.ts';
 import { edgeDistance } from './geometry.ts';
 import { getCell, isHostilePair, opposingTentacle } from './world.ts';
 import type { Cell, SeveredPiece, Tentacle, World } from './types.ts';
@@ -158,17 +157,18 @@ function slide(world: World, piece: SeveredPiece, dt: number): void {
 }
 
 /**
- * Two hostile tentacles push against each other. Each source pays up to the flow rate
- * into its tentacle; the pushes cancel out, and the difference moves the meeting point
- * toward the weaker side. With equal pushes the front stands still and both sides bleed
- * energy, so the clash is decided by who runs dry first, or who gets reinforced.
+ * Two hostile tentacles push against each other. Each source pays its tentacle rate into
+ * the fight; the pushes cancel out, and the difference moves the meeting point toward the
+ * weaker side. The rate comes from regeneration, so a bigger cell pushes harder. Between
+ * equal cells the front stands still and both bleed energy, so the clash is decided by who
+ * runs dry first, or who gets reinforced.
  */
 function clash(world: World, a: Tentacle, b: Tentacle, dt: number): void {
   const fromA = getCell(world, a.from);
   const fromB = getCell(world, b.from);
   if (!fromA || !fromB) return;
-  const pushA = Math.min(TENTACLE_FLOW_RATE * dt, fromA.energy);
-  const pushB = Math.min(TENTACLE_FLOW_RATE * dt, fromB.energy);
+  const pushA = Math.min(tentacleRate(fromA) * dt, fromA.energy);
+  const pushB = Math.min(tentacleRate(fromB) * dt, fromB.energy);
   fromA.energy -= pushA;
   fromB.energy -= pushB;
   // The dots keep flowing into the front, where they are destroyed.

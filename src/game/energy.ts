@@ -2,7 +2,7 @@ import {
   CAPACITY_PER_RADIUS,
   REGEN_PER_RADIUS,
   TENTACLE_COST_PER_UNIT,
-  TENTACLE_FLOW_RATE,
+  TRANSFER_SHARE,
 } from './constants.ts';
 import { edgeDistance } from './geometry.ts';
 import type { Cell, Tentacle, World } from './types.ts';
@@ -18,6 +18,15 @@ export function cellCapacity(cell: Cell): number {
 /** Energy per second the cell regains on its own. Neutral cells do not regenerate. */
 export function cellRegenRate(cell: Cell): number {
   return cell.owner === 'neutral' ? 0 : cell.radius * REGEN_PER_RADIUS;
+}
+
+/**
+ * Energy per second that one tentacle of this cell moves (feeding, draining or pushing in a
+ * clash). It is a share of the cell's own regeneration, so bigger cells hit harder, and a
+ * cell with one tentacle out keeps gaining (1 - TRANSFER_SHARE) of its regeneration.
+ */
+export function tentacleRate(cell: Cell): number {
+  return cellRegenRate(cell) * TRANSFER_SHARE;
 }
 
 /** Energy it costs to grow a tentacle all the way from one cell to another. */
@@ -54,7 +63,7 @@ export function regenerate(world: World, dt: number): void {
  * Returns the energy that actually moved (the renderer moves the dots by that much).
  */
 export function flow(world: World, source: Cell, target: Cell, dt: number): number {
-  const wanted = Math.min(TENTACLE_FLOW_RATE * dt, source.energy);
+  const wanted = Math.min(tentacleRate(source) * dt, source.energy);
   if (wanted <= 0) return 0;
 
   if (source.owner === target.owner) {
