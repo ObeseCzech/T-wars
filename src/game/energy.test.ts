@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand } from './commands.ts';
 import { MAX_TENTACLES_PER_CELL, TENTACLE_COST_PER_UNIT, TENTACLE_FLOW_RATE } from './constants.ts';
 import { cellCapacity, cellRegenRate } from './energy.ts';
-import { distanceToSegment, findTentacleAt, TENTACLE_LANE_OFFSET } from './geometry.ts';
 import { update } from './update.ts';
 import { createWorld, getCell } from './world.ts';
 import type { Cell, Owner, World } from './types.ts';
@@ -72,20 +71,26 @@ describe('growing costs energy', () => {
     expect(tentacle?.invested).toBeCloseTo(160 * TENTACLE_COST_PER_UNIT);
   });
 
-  it('stalls without energy and resumes as the cell regenerates', () => {
-    // 0.1 energy buys 2 units, less than one tick of growth (180 / 60 = 3 units).
-    const world = duel('neutral', 0.1, 10);
+  it('fails and retracts when the source runs out on the way, refunding everything', () => {
+    // 3 energy buys 60 units, but the gap is 160: the tentacle cannot make it.
+    const world = duel('neutral', 3, 10);
     applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
-    update(world, DT);
-    const after1Tick = world.tentacles[0]?.length ?? 0;
-    expect(after1Tick).toBeLessThan(3);
-    expect(get(world, 1).energy).toBeCloseTo(0);
+    let longest = 0;
+    for (let i = 0; i < 60 && world.tentacles[0]?.state !== 'retracting'; i++) {
+      update(world, DT);
+      longest = Math.max(longest, world.tentacles[0]?.length ?? 0);
+    }
+    expect(world.tentacles[0]?.state).toBe('retracting');
+    expect(longest).toBeLessThan(160);
+    expect(get(world, 1).energy).toBeGreaterThanOrEqual(0); // never negative
 
     runFor(world, 1);
-    const later = world.tentacles[0]?.length ?? 0;
-    expect(later).toBeGreaterThan(after1Tick); // regeneration paid for more growth
-    expect(world.tentacles[0]?.state).toBe('growing');
-    expect(get(world, 1).energy).toBeGreaterThanOrEqual(0); // never negative
+    expect(world.tentacles).toHaveLength(0);
+    const player = get(world, 1);
+    // Paid out and fully refunded: only regeneration changed the total. A tick or two
+    // of regeneration is spent on growth that is refunded too, hence the loose check.
+    expect(player.energy).toBeGreaterThan(3);
+    expect(player.energy).toBeLessThanOrEqual(3 + cellRegenRate(player) * 1.5 + 1e-9);
   });
 });
 
@@ -131,10 +136,11 @@ describe('attached tentacles move energy', () => {
   });
 
   it('a source at zero can only pass on what it regenerates', () => {
-    // Starting empty, the tentacle is paid for by regeneration alone, so the
-    // source is still at zero the moment it attaches.
-    const world = duel('neutral', 0, 1000);
+    // Exactly enough for the 160-unit gap (8 energy), so the source is nearly empty on
+    // arrival, and a second of flow empties it completely.
+    const world = duel('neutral', 160 * TENTACLE_COST_PER_UNIT, 1000);
     connectAndAttach(world);
+    runFor(world, 1);
     expect(get(world, 1).energy).toBeLessThan(0.1);
     const target = get(world, 2);
     const before = target.energy;
@@ -161,6 +167,8 @@ describe('capture', () => {
       prevLength: 160,
       state: 'attached',
       invested: 8,
+      travel: 0,
+      prevTravel: 0,
     });
     world.nextTentacleId = 100;
 
@@ -212,6 +220,8 @@ describe('cut command', () => {
       prevLength: 50,
       state: 'growing',
       invested: 2.5,
+      travel: 0,
+      prevTravel: 0,
     });
     expect(applyCommand(world, { type: 'cut', tentacle: 7 }, 'player')).toEqual({
       ok: false,
@@ -238,39 +248,5 @@ describe('tentacle slots', () => {
     );
     expect(results.slice(0, -1).every((r) => r.ok)).toBe(true);
     expect(results.at(-1)).toEqual({ ok: false, reason: 'no free tentacle slots' });
-  });
-});
-
-describe('tentacle hit testing', () => {
-  it('measures distance to a segment, clamped at the ends', () => {
-    const a = { x: 0, y: 0 };
-    const b = { x: 10, y: 0 };
-    expect(distanceToSegment({ x: 5, y: 3 }, a, b)).toBeCloseTo(3);
-    expect(distanceToSegment({ x: -4, y: 3 }, a, b)).toBeCloseTo(5); // nearest is endpoint a
-  });
-
-  it('finds a tentacle near its line but not beyond its tip', () => {
-    const world = duel('neutral', 40, 10);
-    applyCommand(world, { type: 'connect', from: 1, to: 2 }, 'player');
-    runFor(world, 0.25); // ~45 units long, tip at about x = 165
-    expect(findTentacleAt(world, { x: 140, y: 105 }, 12)?.id).toBe(1);
-    expect(findTentacleAt(world, { x: 250, y: 100 }, 12)).toBeUndefined();
-  });
-
-  it('keeps opposing tentacles in separate lanes, so each can be tapped', () => {
-    const world = duel('enemy', 40, 40);
-    const tentacle = (id: number, from: number, to: number) => ({
-      id,
-      from,
-      to,
-      length: 160,
-      prevLength: 160,
-      state: 'attached' as const,
-      invested: 8,
-    });
-    world.tentacles.push(tentacle(1, 1, 2), tentacle(2, 2, 1));
-    // Player 1 -> 2 points right (+x); its right-hand side is +y on screen (y grows down).
-    expect(findTentacleAt(world, { x: 200, y: 100 + TENTACLE_LANE_OFFSET }, 12)?.id).toBe(1);
-    expect(findTentacleAt(world, { x: 200, y: 100 - TENTACLE_LANE_OFFSET }, 12)?.id).toBe(2);
   });
 });

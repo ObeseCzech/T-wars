@@ -1,7 +1,7 @@
 {
   "id": "outnumbered",
   "name": "Outnumbered",
-  "hint": "Two against one. If a cell is about to fall, tap your tentacles to pull the energy back.",
+  "hint": "Two against one. If a cell is about to fall, slash your tentacles next to the tip to pull the energy back.",
   "difficulty": "hard",
   "cells": [
     {

@@ -46,10 +46,18 @@ function connect(world: World, command: ConnectCommand, actor: Faction): Command
     prevLength: 0,
     state: 'growing',
     invested: 0,
+    travel: 0,
+    prevTravel: 0,
   });
   return { ok: true };
 }
 
+/**
+ * Cuts a tentacle at `command.at` (a distance from the source's edge). The near part
+ * retracts and refunds the source. The far part becomes a severed piece that slides into
+ * the target and delivers its energy there. A clashing tentacle's far part is pressed
+ * against the rival tentacle, so it is lost in the clash.
+ */
 function cut(world: World, command: CutCommand, actor: Faction): CommandResult {
   const tentacle = world.tentacles.find((t) => t.id === command.tentacle);
   if (!tentacle) return { ok: false, reason: 'unknown tentacle' };
@@ -57,6 +65,27 @@ function cut(world: World, command: CutCommand, actor: Faction): CommandResult {
     return { ok: false, reason: 'tentacle is not yours' };
   }
   if (tentacle.state === 'retracting') return { ok: false, reason: 'already retracting' };
+
+  const at = Math.max(0, Math.min(command.at ?? tentacle.length, tentacle.length));
+  const farLength = tentacle.length - at;
+  if (farLength > 0) {
+    const farEnergy = tentacle.invested * (farLength / tentacle.length);
+    tentacle.invested -= farEnergy;
+    if (tentacle.state !== 'clashing') {
+      world.severed.push({
+        from: tentacle.from,
+        to: tentacle.to,
+        owner: actor,
+        offset: at,
+        prevOffset: at,
+        length: farLength,
+        prevLength: farLength,
+        energy: farEnergy,
+      });
+    }
+    tentacle.length = at;
+    tentacle.prevLength = Math.min(tentacle.prevLength, at);
+  }
   retract(tentacle);
   return { ok: true };
 }

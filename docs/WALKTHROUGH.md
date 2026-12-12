@@ -461,6 +461,9 @@ New validation rules, same pattern as before (return a reason, never throw):
 
 ## Step 21. Cutting with a tap (`pointer.ts`, `geometry.ts`)
 
+> Replaced in Part 4 by slashing (Step 38). The ideas here (hit testing a line, cells
+> checked first, the game re-checks ownership) carry over.
+
 On `pointerdown` the input first looks for a cell under the pointer (start a drag, as before).
 If there is no cell, it looks for a tentacle within 12 world units and sends a `cut` command.
 
@@ -836,7 +839,245 @@ for free: being able to watch your own AI play is the quickest way to spot silly
 
 ---
 
+# Part 4: Tentacle combat and cutting
+
+After playing Milestone 3, David asked for four changes. Each one is a rule change first and
+a drawing change second, so the order of work was the same as before: write the rule as a
+sentence, put it in `src/game` with a test, then draw it.
+
+1. Each **dot** on a tentacle should be **1 point** of energy.
+2. When two cells attack each other, their tentacles should **meet and fight**.
+3. A cell without enough energy for a long tentacle should **fail and come back**.
+4. Instead of tapping a tentacle to pull it back, **drag a cutting line** across it: the
+   energy goes to the source or to the target depending on where you cut.
+
+![A slash cutting a tentacle near its source](milestone-4-slash.png)
+
+## Step 33. The rules on paper
+
+1. **Dots.** One energy buys `TENTACLE_UNITS_PER_ENERGY` (20) world units of tentacle, and
+   the dots are drawn exactly that far apart. So the number of dots on a tentacle _is_ the
+   energy stored in it. Dots slide toward the target when energy flows that way, back when
+   it retracts, and stand still when nothing moves.
+2. **Growth can fail.** A growing tentacle that cannot pay for its next step gives up. It
+   retracts and refunds everything it held.
+3. **Clash.** Two tentacles between the same two cells, going opposite ways, from different
+   owners, meet head-on. Each source pushes up to the flow rate (3 per second) into the
+   fight. The pushes cancel; the difference moves the meeting point toward the weaker side.
+   A tentacle pushed all the way back is gone, and the winner is attached.
+4. **Cut at a point.** Cutting at distance `at` from the source splits the tentacle. The
+   near part retracts and refunds the source; the far part becomes a **severed piece** that
+   slides into the target and delivers its energy there (feeding a friendly cell, draining
+   anything else, possibly capturing it). A clashing tentacle's far part is lost in the clash.
+5. The AI uses the new rules too: it **snipes** (normal and hard) and **counters** (hard).
+
+**Choices that were not obvious**, made so the game stays readable and fair:
+
+- _Equal pushes stand still._ A clash is not decided by who has more energy right now, but
+  by who runs dry first (or gets reinforced). That keeps energy conserved and makes feeding a
+  cell in a clash a real tactic. The alternative, a front that drifts by energy difference,
+  would let a big cell win without paying for it.
+- _Friendly tentacles do not clash._ Your own two cells feeding each other just pass in lanes.
+- _You can only slash your own tentacles,_ as before. Cutting enemy tentacles would make
+  defence a matter of mouse speed instead of energy.
+- _A cut piece of a clashing tentacle is lost,_ instead of being pushed into the rival
+  tentacle. Simpler to understand and to code; it may change after playtesting.
+
+## Step 34. One number, two meanings (`constants.ts`)
+
+`TENTACLE_COST_PER_UNIT = 0.05` became
+
+```ts
+export const TENTACLE_UNITS_PER_ENERGY = 20;
+export const TENTACLE_COST_PER_UNIT = 1 / TENTACLE_UNITS_PER_ENERGY;
+```
+
+The value did not change, but now there is one number the renderer can use as the dot
+spacing, and the cost is _derived_ from it. If someone changes it to 25, the dots get wider
+apart and still mean 1 energy each. **Derive values instead of keeping two numbers in sync
+by hand**: the same idea as capacity and regeneration being derived from the radius (Step 15).
+
+A new constant, `SEVERED_SPEED = 300`, is how fast a cut piece slides into its target.
+
+## Step 35. The state machine grows again (`types.ts`)
+
+```
+              ┌──(meets a hostile tentacle)──► clashing
+              │                                 │    │
+   growing ───┼──(reaches target)──► attached ◄─┘    │ (wins the clash)
+      │       │                         │            │
+      │       └──(runs out of energy)───┼──► retracting ◄──(cut, or source captured)
+      └─────────(cut, or captured)──────┘        │
+                                                 └──(length 0)──► removed
+```
+
+`'clashing'` joins the `TentacleState` union. Two new fields, `travel` and `prevTravel`,
+remember how far the dots have moved. They are game state even though only the renderer
+reads them, because **the simulation is the only thing that knows how much energy really
+moved**. If the renderer animated the dots on its own clock (as Milestone 2 did), they would
+keep moving when a source is empty. Now they stop, and the picture never lies.
+
+Severed pieces are not tentacles: they have no slot, cannot be cut and never clash. Rather
+than a fifth state with "except when severed" checks all over the code, they live in their
+own list, `world.severed`, with their own small type `SeveredPiece`. **A new kind of thing
+gets a new type**; a flag on an existing type spreads `if` statements everywhere.
+
+## Step 36. Growth that can fail (`update.ts`, `grow`)
+
+The growth step is still "the smallest of all limits" (Step 17), with one change:
+
+```ts
+const wanted = Math.min(TENTACLE_GROWTH_SPEED * dt, remaining);
+const step = Math.min(wanted, affordable);
+...
+if (step < wanted) retract(tentacle);
+```
+
+Splitting the limits into _wanted_ (speed and distance, the tentacle's own limits) and
+_affordable_ (the cell's limit) makes the new rule one comparison: if money was the limit,
+the tentacle fails. The refund is the existing retract code, so a failed attempt costs time
+but no energy. The drag preview shows the cost above the target and turns red when the cell
+cannot afford it, so failing is a choice, not a surprise.
+
+## Step 37. Clashing (`update.ts`, `clash`, `shove`; `world.ts`)
+
+Two helpers in `world.ts` find the pair: `opposingTentacle` (B → A for A → B, ignoring
+retracting ones) and `isHostilePair` (different owners).
+
+**Meeting.** While growing, a tentacle with a hostile rival can only reach the rival's tip:
+`reach = gap − rival.length`. When it gets there, both switch to `clashing`. This also
+handles the counter-attack: if A is already attached to B, B's new tentacle has
+`reach = 0`, so it clashes on the very first tick, right at B's edge, and A stops draining.
+
+**Pushing.** Once per tick and once per pair (the tentacle with the smaller id does it, so
+the pair is never resolved twice):
+
+```ts
+const pushA = Math.min(TENTACLE_FLOW_RATE * dt, fromA.energy);
+const pushB = Math.min(TENTACLE_FLOW_RATE * dt, fromB.energy);
+const move = (pushA - pushB) * TENTACLE_UNITS_PER_ENERGY;
+```
+
+Energy is converted to length with the same constant as growth, so moving the front 20 units
+costs 1 energy, exactly like growing 20 units. `shove` makes the winner longer and the loser
+shorter by the same amount, keeping `invested = length / 20` true for both. When the loser
+reaches length 0 it is removed and the winner snaps to the target and attaches.
+
+**Ending a clash** is handled in one place: at the start of each tick a clashing tentacle
+checks that its rival is still clashing with it. If the rival was cut, beaten, or its cell
+was captured, the survivor goes back to `growing` and carries on toward the target. One check
+covers all three cases, instead of three places that each have to remember to update the
+other tentacle.
+
+## Step 38. Cutting at a point, and slashing (`commands.ts`, `geometry.ts`, `pointer.ts`)
+
+**The command** got an optional field: `{ type: 'cut', tentacle, at? }`. Optional, because
+"pull the whole thing back" (the AI's retreat) is still useful, and an omitted `at` means
+the tip. The cut moves `invested × farLength / length` into a new severed piece and retracts
+the rest. Energy is split, never created: the test cuts a quarter of the way along and checks
+that exactly 1/4 came back and 3/4 reached the target.
+
+**Delivery** reuses the drain rules. `flow` used to subtract from the target and call
+`capture` itself; that part moved into `deliver(world, target, amount, owner)` in
+`energy.ts`, which both `flow` and severed pieces use. **When a second caller needs the same
+rule, extract it**, so a capture works the same whichever way the energy arrived.
+
+**Slashing** is geometry. Each `pointermove` gives a short stroke from the previous point
+to the new one. `segmentIntersection` answers "where do these two segments cross?":
+
+```
+P(t) = p1 + t·r     (the stroke,   0 ≤ t ≤ 1)
+Q(u) = q1 + u·s     (the tentacle, 0 ≤ u ≤ 1)
+```
+
+Setting them equal gives two equations (x and y) with two unknowns. The 2D cross product
+`r × s = r.x·s.y − r.y·s.x` solves them; if it is 0 the segments are parallel. `u` is the
+fraction along the tentacle, so `at = u × length` is exactly the cut point the command needs.
+
+`findTentacleCrossings` runs that test against every live tentacle, using the same
+`tentacleSegment` (and lane shift) as the renderer, so you cut what you see. The input
+remembers which tentacles this slash has already cut: commands are applied at the next tick,
+and without the set a fast zig-zag could send two cuts for the same tentacle.
+
+**Drag or slash?** Pointer down on one of your cells starts a connect drag, as before.
+Anywhere else starts a slash. One gesture, two meanings, decided by where it starts, which
+is easy to learn and needs no buttons.
+
+The slash trail is the last 12 pointer positions, drawn thicker toward the newest one.
+
+## Step 39. Teaching the AI the new rules (`ai.ts`)
+
+Two new rules, each a profile flag so difficulty stays data (Step 27):
+
+- **Snipe** (normal, hard): if an attached attack holds more energy than the target has
+  (plus 1 for regeneration), cut it at 0. The whole tentacle slides in and captures at once
+  instead of draining for several more seconds.
+- **Counter** (hard): if one of its cells is being drained by a cell with less energy, send a
+  tentacle back. It clashes immediately (Step 37) and, since clashes are won by the side that
+  lasts longer, the richer cell should win.
+
+**Balancing by table again.** The fairness tests from Step 30 still decide. With both rules
+on for normal, The Crossing became unwinnable for every player profile. The table that
+settled it (you = the AI playing your side, against each level's own AI):
+
+| Level        | You do nothing | You = easy AI | You = normal AI | You = hard AI |
+| ------------ | -------------- | ------------- | --------------- | ------------- |
+| First Light  | lost 108 s     | won 94 s      | won 63 s        | won 44 s      |
+| The Crossing | lost 88 s      | lost 110 s    | won 117 s       | won 116 s     |
+| Halo         | lost 97 s      | lost 112 s    | won 109 s       | won 99 s      |
+| Pincer       | lost 35 s      | lost 30 s     | lost 53 s       | won 70 s      |
+| Outnumbered  | lost 54 s      | lost 72 s     | lost 117 s      | won 57 s      |
+
+So normal snipes but does not counter, and hard does both. No level files needed changing;
+only the Outnumbered hint now talks about slashing instead of tapping. Interesting detail:
+Halo, which the hard AI used to lose, is now won by it. Sniping finishes the ring of small
+cells faster, so the hard AI no longer overextends.
+
+## Step 40. Drawing the new rules (`renderer.ts`)
+
+- **Dots** (`drawDots`): positions are `phase + k × 20` along the tentacle, where `phase` is
+  `travel` modulo 20. `%` in JavaScript keeps the sign of the left side (`-3 % 20` is `-3`),
+  so the code adds 20 and takes `%` again to get a positive phase while retracting.
+- **Clash spark** (`drawSpark`): a pale disc whose radius wobbles with `sin(time)` at the
+  meeting point. Drawn by only one tentacle of the pair, so it is not drawn twice.
+- **Lanes** (`tentacleLane`): hostile opposite tentacles now stay on one line (they meet
+  head-on); friendly ones, or one that is retracting, still keep to their own side.
+- **Severed pieces** (`drawSevered`): the same line and dots, using the piece's `offset` as
+  both its start and its dot travel, so the dots ride along with it.
+- **Cost label and red preview**: `tentacleCost` (added in Step 32 for the AI) now also serves
+  the UI. Same function, so what the preview promises is what the rules charge.
+- **`blend`**: interpolation (Step 7) is now needed for length, travel and offset, so the
+  formula became a small helper instead of three copies.
+
+**Tests:** 93 in total. New file `combat.test.ts` covers dots (energy = length / 20; dots
+travel 20 units per energy flowed), every clash case (meet in the middle, standstill with
+both bleeding, the side that runs dry loses, counter-attack against an attached tentacle,
+rival cut, friendly tentacles never clash), cutting at a point (exact split, capture by a
+cut, feeding a friend, clashing cut loses the far part) and the slash geometry. The growth
+test that used to check "stalls and resumes" now checks "fails, retracts and refunds". The
+old tap hit-testing tests were removed with the code they tested.
+
+The production build was played in headless Chrome by a script: grow a tentacle, hover the
+far enemy to see the cost label, slash near the source and watch the piece slide into the
+target, then watch hard-AI autoplay until a clash appeared. No console errors; the two
+screenshots above come from that run.
+
+---
+
 ## What to try next (to learn by changing things)
+
+**Part 4 exercises**
+
+1. Set `TENTACLE_UNITS_PER_ENERGY` to `10` and play. Tentacles are cheaper and the dots
+   closer together. Run `npm test`: which tests still pass, and why do they?
+2. In `clash`, make the push depend on how full the source is
+   (`TENTACLE_FLOW_RATE * dt * (energy / capacity)`). Play a clash. Do you like it more?
+   Which test in `combat.test.ts` fails, and is the test or the rule wrong now?
+3. Let a clashing tentacle's cut piece hit the rival tentacle (shorten it) instead of being
+   lost. Write the test first.
+4. Give `easy` the snipe rule and re-run the fairness tests. Does First Light get harder?
+
+**Milestone 3 exercises**
 
 1. Open `http://localhost:5173/?level=3&autoplay=easy` and watch the easy AI lose Halo. Then
    try `autoplay=normal`. Pause the game in DevTools (F8) at an odd move and work out which

@@ -51,19 +51,39 @@ export function regenerate(world: World, dt: number): void {
  *
  * The source can never send more than it has, so a cell at 0 can only pass on
  * what it regenerates. That is what makes stored energy a strategic resource.
+ * Returns the energy that actually moved (the renderer moves the dots by that much).
  */
-export function flow(world: World, source: Cell, target: Cell, dt: number): void {
+export function flow(world: World, source: Cell, target: Cell, dt: number): number {
   const wanted = Math.min(TENTACLE_FLOW_RATE * dt, source.energy);
-  if (wanted <= 0) return;
+  if (wanted <= 0) return 0;
 
   if (source.owner === target.owner) {
-    source.energy -= addEnergy(target, wanted);
-    return;
+    const accepted = addEnergy(target, wanted);
+    source.energy -= accepted;
+    return accepted;
   }
 
   source.energy -= wanted;
-  target.energy -= wanted;
-  if (target.energy < 0) capture(world, target, source.owner);
+  strike(world, target, wanted, source.owner);
+  return wanted;
+}
+
+/**
+ * Energy arriving at a cell from outside: from a tentacle or a severed piece.
+ * A friendly cell is fed (up to capacity); any other cell is drained, and captured if
+ * that takes it below zero. Returns the energy the cell actually absorbed.
+ */
+export function deliver(world: World, target: Cell, amount: number, owner: Cell['owner']): number {
+  if (amount <= 0) return 0;
+  if (target.owner === owner) return addEnergy(target, amount);
+  strike(world, target, amount, owner);
+  return amount;
+}
+
+/** Drains a cell that is not the attacker's, capturing it if it drops below zero. */
+function strike(world: World, target: Cell, amount: number, attacker: Cell['owner']): void {
+  target.energy -= amount;
+  if (target.energy < 0) capture(world, target, attacker);
 }
 
 /**

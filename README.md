@@ -4,7 +4,7 @@ An original real-time strategy game about cells that grow energy and reach for e
 with tentacles. Built from scratch in **TypeScript + HTML Canvas**, bundled with **Vite**,
 no game engine, so every part of the game is code you can read.
 
-![Milestone 3](docs/milestone-3.png)
+![Milestone 4: a clash between two tentacles](docs/milestone-4-clash.png)
 
 **Play it in the browser:** <https://obeseczech.github.io/T-wars/> (updated on every merge
 to `main`, see [docs/DEPLOY.md](docs/DEPLOY.md)).
@@ -28,10 +28,16 @@ npm run dev        # starts the dev server, open the URL it prints (http://local
 Five levels, from easy to hard; the game remembers which ones you have cleared.
 
 - **Drag** from one of your teal cells to any other cell to grow a tentacle. Growing costs
-  energy (the number in the cell).
+  energy (the number in the cell), and every dot on a tentacle is exactly 1 energy. While
+  you drag, the cost is shown above the target; red means you cannot afford it yet, and a
+  tentacle that runs out of energy on the way gives up and comes back.
 - An attached tentacle pumps energy: into your own cells it **feeds** them, into grey
   (neutral) or orange (enemy) cells it **drains** them. At zero the cell becomes yours.
-- **Tap** one of your tentacles to cut it. It retracts and the energy you spent on it comes back.
+- When two enemies send tentacles at each other, they meet and **clash**: both sides pump
+  energy into the fight, and whoever runs dry first is pushed back.
+- **Swipe** across one of your tentacles to cut it there. The part behind the cut flows
+  back into your cell; the part ahead of the cut slides into the target (it feeds a friendly
+  cell or hits an enemy one). Cut near your cell for a strike, near the tip for a refund.
 - Bigger cells hold more energy and regenerate faster. Neutral cells never regenerate.
 - The enemy plays by exactly the same rules. **R** or the Restart button restarts the level.
 
