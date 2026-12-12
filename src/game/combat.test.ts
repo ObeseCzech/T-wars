@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from './commands.ts';
-import {
-  TENTACLE_COST_PER_UNIT,
-  TENTACLE_FLOW_RATE,
-  TENTACLE_UNITS_PER_ENERGY,
-} from './constants.ts';
-import { cellRegenRate } from './energy.ts';
+import { TENTACLE_COST_PER_UNIT, TENTACLE_UNITS_PER_ENERGY } from './constants.ts';
+import { cellRegenRate, tentacleRate } from './energy.ts';
 import {
   findTentacleCrossings,
   segmentIntersection,
@@ -72,7 +68,8 @@ describe('energy dots', () => {
     const before = tentacleFrom(world, 1)?.travel ?? 0;
     runFor(world, 1);
     const travelled = (tentacleFrom(world, 1)?.travel ?? 0) - before;
-    expect(travelled).toBeCloseTo(TENTACLE_FLOW_RATE * TENTACLE_UNITS_PER_ENERGY, 0);
+    const rate = tentacleRate(get(world, 1));
+    expect(travelled).toBeCloseTo(rate * TENTACLE_UNITS_PER_ENERGY, 0);
   });
 });
 
@@ -90,7 +87,7 @@ describe('clashing tentacles', () => {
     expect((a?.length ?? 0) + (b?.length ?? 0)).toBeCloseTo(160);
   });
 
-  it('hold the front while both push equally, and both sources bleed', () => {
+  it('hold the front between equal cells, each paying its rate into the fight', () => {
     // Below capacity (40), so regeneration is not capped away.
     const world = pair('player', 35, 'enemy', 35);
     connect(world, 1, 2, 'player');
@@ -100,17 +97,21 @@ describe('clashing tentacles', () => {
     const energy = get(world, 1).energy;
     runFor(world, 2);
     expect(tentacleFrom(world, 1)?.length).toBeCloseTo(front);
-    const expected = energy + (cellRegenRate(get(world, 1)) - TENTACLE_FLOW_RATE) * 2;
+    const source = get(world, 1);
+    const expected = energy + (cellRegenRate(source) - tentacleRate(source)) * 2;
     expect(get(world, 1).energy).toBeCloseTo(expected, 1);
   });
 
-  it('the side that runs dry is pushed back, and the winner attaches', () => {
-    const world = pair('player', 60, 'enemy', 15);
+  it('the bigger cell pushes harder: the smaller is pushed back, the winner attaches', () => {
+    const world = createWorld(800, 600, [
+      cell(1, 100, 'player', 60, 30),
+      cell(2, 310, 'enemy', 30),
+    ]);
     connect(world, 1, 2, 'player');
     connect(world, 2, 1, 'enemy');
     runUntil(world, () => tentacleFrom(world, 1)?.state === 'clashing');
     runUntil(world, () => tentacleFrom(world, 1)?.state === 'attached');
-    expect(tentacleFrom(world, 1)?.length).toBeCloseTo(160);
+    expect(tentacleFrom(world, 1)?.length).toBeCloseTo(160); // 210 apart, radii 30 + 20
     // The loser's tentacle was pushed all the way back and is gone.
     runFor(world, DT);
     expect(tentacleFrom(world, 2)).toBeUndefined();

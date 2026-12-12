@@ -3,13 +3,13 @@ import {
   findCellAt,
   getCell,
   lerpVec,
-  TENTACLE_UNITS_PER_ENERGY,
   tentacleCost,
   tentacleLane,
   tentacleSegment,
 } from '../game/index.ts';
 import type { Cell, SeveredPiece, Tentacle, Vec2, World } from '../game/index.ts';
 import type { DragState, SlashState } from '../input/pointer.ts';
+import { dotPositions } from './dots.ts';
 import { palette } from './palette.ts';
 import { fitViewport, type Viewport } from './viewport.ts';
 
@@ -146,7 +146,9 @@ export class Renderer {
     // A retracting tentacle is drawn thinner and faded, so a cut is visible at a glance.
     ctx.globalAlpha = retracting ? 0.45 : 1;
     this.strokeLine(start, tip, color, retracting ? 4 : 6);
-    this.drawDots(start, tip, length, travel);
+    // The energy is scaled with the interpolated length, so dots appear one by one as it grows.
+    const energy = tentacle.length > 0 ? tentacle.invested * (length / tentacle.length) : 0;
+    this.drawDots(start, tip, length, travel, energy);
     ctx.restore();
 
     // The meeting point of a clash. Drawn by one tentacle of the pair only.
@@ -165,22 +167,14 @@ export class Renderer {
     if (!segment || length <= 0) return;
     this.strokeLine(segment.start, segment.tip, palette.owner[piece.owner], 5);
     // The piece's dots ride along with it, so `offset` is their travel.
-    this.drawDots(segment.start, segment.tip, length, offset);
+    this.drawDots(segment.start, segment.tip, length, offset, piece.energy);
   }
 
-  /**
-   * One dot per unit of energy. Dots sit TENTACLE_UNITS_PER_ENERGY apart, and that is
-   * exactly the length one energy buys, so the number of dots on a tentacle is the energy
-   * it holds. `travel` slides them: toward the target while energy flows that way, back
-   * toward the source while retracting, and not at all when nothing moves.
-   */
-  private drawDots(start: Vec2, tip: Vec2, length: number, travel: number): void {
+  /** One dot per point of energy; see dotPositions for the rules. */
+  private drawDots(start: Vec2, tip: Vec2, length: number, travel: number, energy: number): void {
     const { ctx } = this;
-    const spacing = TENTACLE_UNITS_PER_ENERGY;
-    // `%` in JavaScript keeps the sign, so add one spacing to make the phase positive.
-    const phase = ((travel % spacing) + spacing) % spacing;
     ctx.fillStyle = palette.text;
-    for (let d = phase; d < length; d += spacing) {
+    for (const d of dotPositions(length, travel, energy)) {
       const p = lerpVec(start, tip, d / length);
       ctx.beginPath();
       ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);

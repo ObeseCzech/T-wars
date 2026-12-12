@@ -33,8 +33,12 @@ Five levels, from easy to hard; the game remembers which ones you have cleared.
   tentacle that runs out of energy on the way gives up and comes back.
 - An attached tentacle pumps energy: into your own cells it **feeds** them, into grey
   (neutral) or orange (enemy) cells it **drains** them. At zero the cell becomes yours.
-- When two enemies send tentacles at each other, they meet and **clash**: both sides pump
-  energy into the fight, and whoever runs dry first is pushed back.
+  Each tentacle sends 60 % of what its cell regenerates, so a cell with one tentacle out
+  still slowly gains points. Bigger cells send more; an enemy cell as big as yours needs
+  two tentacles to take.
+- When two enemies send tentacles at each other, they meet and **clash**: both sides push
+  with their tentacle's rate, so the bigger cell pushes the smaller one back. Two cells of
+  the same size hold each other; break the stalemate by attacking from somewhere else.
 - **Swipe** across one of your tentacles to cut it there. The part behind the cut flows
   back into your cell; the part ahead of the cut slides into the target (it feeds a friendly
   cell or hits an enemy one). Cut near your cell for a strike, near the tip for a refund.

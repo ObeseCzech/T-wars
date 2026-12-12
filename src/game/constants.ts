@@ -18,10 +18,11 @@ export const TENTACLE_UNITS_PER_ENERGY = 20;
 export const TENTACLE_COST_PER_UNIT = 1 / TENTACLE_UNITS_PER_ENERGY;
 
 /**
- * Energy an attached tentacle moves from source to target, per second. A clashing
- * tentacle pushes with the same rate.
+ * Share of its own regeneration that a cell sends down each attached tentacle per second.
+ * Below 1, so a cell with one tentacle out still slowly gains energy itself. A clashing
+ * tentacle pushes with the same rate. See tentacleRate in energy.ts.
  */
-export const TENTACLE_FLOW_RATE = 3;
+export const TRANSFER_SHARE = 0.6;
 
 /** Speed of the far piece of a slashed tentacle as it slides into the target. */
 export const SEVERED_SPEED = 300;
@@ -32,5 +33,5 @@ export const MAX_TENTACLES_PER_CELL = 3;
 /** Energy capacity per world unit of radius: a radius-40 cell holds 80. */
 export const CAPACITY_PER_RADIUS = 2;
 
-/** Regeneration per second per world unit of radius: a radius-40 cell regains 1.2/s. */
-export const REGEN_PER_RADIUS = 0.03;
+/** Regeneration per second per world unit of radius: a radius-40 cell regains 2/s. */
+export const REGEN_PER_RADIUS = 0.05;

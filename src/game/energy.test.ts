@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from './commands.ts';
-import { MAX_TENTACLES_PER_CELL, TENTACLE_COST_PER_UNIT, TENTACLE_FLOW_RATE } from './constants.ts';
-import { cellCapacity, cellRegenRate } from './energy.ts';
+import { MAX_TENTACLES_PER_CELL, TENTACLE_COST_PER_UNIT, TRANSFER_SHARE } from './constants.ts';
+import { cellCapacity, cellRegenRate, tentacleRate } from './energy.ts';
 import { update } from './update.ts';
 import { createWorld, getCell } from './world.ts';
 import type { Cell, Owner, World } from './types.ts';
@@ -101,7 +101,7 @@ describe('attached tentacles move energy', () => {
     const before = get(world, 2).energy;
     runFor(world, 1);
     // Target gains the flow plus its own regeneration.
-    const expected = before + TENTACLE_FLOW_RATE + cellRegenRate(get(world, 2));
+    const expected = before + tentacleRate(get(world, 1)) + cellRegenRate(get(world, 2));
     expect(get(world, 2).energy).toBeCloseTo(expected, 5);
   });
 
@@ -116,44 +116,52 @@ describe('attached tentacles move energy', () => {
   });
 
   it('drain a neutral cell and capture it, keeping the overshoot', () => {
-    const world = duel('neutral', 40, 2);
+    const world = duel('neutral', 30, 1);
     connectAndAttach(world);
-    runFor(world, 1); // 3 energy sent, 2 needed
+    const rate = tentacleRate(get(world, 1));
+    runFor(world, 1 / rate + 0.5); // a bit more than the 1 energy needed
     const target = get(world, 2);
     expect(target.owner).toBe('player');
     expect(target.energy).toBeGreaterThan(0);
-    expect(target.energy).toBeLessThan(TENTACLE_FLOW_RATE);
   });
 
-  it('must out-pace an enemy cell that regenerates', () => {
-    const world = duel('enemy', 40, 5);
+  it('one tentacle cannot beat an equal enemy cell, two can', () => {
+    // A tentacle carries only part of its cell's regeneration, so against a cell of the same
+    // size one attacker never catches up. Two attackers together out-pace it.
+    expect(TRANSFER_SHARE).toBeLessThan(1);
+    expect(2 * TRANSFER_SHARE).toBeGreaterThan(1);
+    const world = createWorld(800, 600, [
+      cell(1, 100, 'player', 30),
+      cell(2, 300, 'enemy', 5),
+      { ...cell(3, 300, 'player', 30), pos: { x: 300, y: 300 } },
+    ]);
     connectAndAttach(world);
-    const net = TENTACLE_FLOW_RATE - cellRegenRate(get(world, 2));
-    runFor(world, (get(world, 2).energy / net) * 0.9);
-    expect(get(world, 2).owner).toBe('enemy'); // not yet
-    runFor(world, 1);
+    runFor(world, 20);
+    expect(get(world, 2).owner).toBe('enemy');
+
+    applyCommand(world, { type: 'connect', from: 3, to: 2 }, 'player');
+    const enemy = get(world, 2);
+    const net = 2 * tentacleRate(get(world, 1)) - cellRegenRate(enemy);
+    runFor(world, enemy.energy / net + 3); // +3 s for the second tentacle to grow
     expect(get(world, 2).owner).toBe('player');
   });
 
-  it('a source at zero can only pass on what it regenerates', () => {
-    // Exactly enough for the 160-unit gap (8 energy), so the source is nearly empty on
-    // arrival, and a second of flow empties it completely.
-    const world = duel('neutral', 160 * TENTACLE_COST_PER_UNIT, 1000);
+  it('a sending cell still gains energy slowly', () => {
+    const world = duel('neutral', 10, 1000);
     connectAndAttach(world);
-    runFor(world, 1);
-    expect(get(world, 1).energy).toBeLessThan(0.1);
-    const target = get(world, 2);
-    const before = target.energy;
+    const source = get(world, 1);
+    const before = source.energy;
     runFor(world, 2);
-    const drained = before - target.energy;
-    expect(drained).toBeCloseTo(cellRegenRate(get(world, 1)) * 2, 1);
+    const gained = source.energy - before;
+    expect(gained).toBeGreaterThan(0);
+    expect(gained).toBeCloseTo((cellRegenRate(source) - tentacleRate(source)) * 2, 5);
   });
 });
 
 describe('capture', () => {
   it("retracts the captured cell's own tentacles and refunds them to the new owner", () => {
     const world = createWorld(800, 600, [
-      cell(1, 100, 'player', 40),
+      cell(1, 100, 'player', 40, 60), // big: its tentacle out-paces the enemy's regeneration
       cell(2, 300, 'enemy', 0),
       cell(3, 500, 'neutral', 1000),
     ]);
@@ -173,7 +181,7 @@ describe('capture', () => {
     world.nextTentacleId = 100;
 
     connectAndAttach(world);
-    runFor(world, 1);
+    runFor(world, 3);
     expect(get(world, 2).owner).toBe('player');
     // The enemy's old tentacle is gone, its 8 energy returned to cell 2.
     expect(world.tentacles.find((t) => t.id === 99)).toBeUndefined();

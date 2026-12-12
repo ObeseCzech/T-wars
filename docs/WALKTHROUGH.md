@@ -309,6 +309,9 @@ first capture take a few seconds, not taken from any other game.
 
 ## Step 15. Put every balance number in one place (`constants.ts`)
 
+> Part 5 replaced `TENTACLE_FLOW_RATE` with `TRANSFER_SHARE` (Step 43) and raised
+> `REGEN_PER_RADIUS` to 0.05. The table below is the Milestone 2 version.
+
 | Constant                 | Value | Meaning                                         |
 | ------------------------ | ----: | ----------------------------------------------- |
 | `TENTACLE_GROWTH_SPEED`  |   180 | world units per second while growing            |
@@ -1064,14 +1067,120 @@ screenshots above come from that run.
 
 ---
 
+# Part 5: Every dot is a point, and slower transfer
+
+David played Part 4 and sent a screenshot: a chain of his cells, all showing **0**, with
+5 or 6 dots on each tentacle. Two pieces of feedback:
+
+1. Each white dot on a tentacle should represent 1 point taken from the cell.
+2. Sending should be slower, so a cell that sends energy somewhere still slowly gains
+   points itself.
+
+![A cell feeding another one and still gaining](milestone-5-feeding.png)
+
+## Step 41. Reading the bug report
+
+The dots in the screenshot were actually right: a tentacle 120 units long holds 6 energy
+and showed 5 to 6 dots. What looked wrong was everything around them. The cells sat at 0
+because each tentacle moved 3 energy per second, more than any cell regenerates (a radius-40
+cell made 1.2 per second). A sending cell was always empty, so the player never saw the
+points "leave" the cell and become dots. Two fixes followed from that:
+
+- the dot count had to be **exactly** the energy, never 5 on one frame and 6 on the next;
+- the **transfer rate had to drop below regeneration**, which is a rule change, not a drawing
+  change.
+
+A lesson worth keeping: _the symptom a player describes is real, but the cause is often one
+layer away from where they point_. Check the numbers before you change the picture.
+
+## Step 42. Exactly one dot per point (`render/dots.ts`)
+
+Part 4 put dots 20 units apart, sliding with `travel`. Because a dot slides off the tip
+before the next one enters at the source, the count flickered between `n` and `n + 1`.
+
+The new rule: draw exactly `Math.round(energy)` dots, spread evenly over the length, and let
+a dot that slides off one end come back in at the other (modulo arithmetic again). The maths
+moved into its own small function, `dotPositions(length, travel, energy)`, which returns plain
+numbers. **Pure functions can be tested without a canvas**: `dots.test.ts` checks the count,
+that every dot stays on the tentacle while sliding both ways, and the even spacing. The
+renderer only turns those numbers into circles.
+
+While a tentacle grows, the energy shown is scaled to the interpolated length, so the dots
+appear one at a time, as each point is paid.
+
+## Step 43. Transfer is a share of regeneration (`constants.ts`, `energy.ts`)
+
+`TENTACLE_FLOW_RATE = 3` (the same for every cell) was replaced by
+
+```ts
+export const TRANSFER_SHARE = 0.6;
+export function tentacleRate(cell: Cell): number {
+  return cellRegenRate(cell) * TRANSFER_SHARE;
+}
+```
+
+and `REGEN_PER_RADIUS` went from 0.03 to 0.05 (a radius-40 cell now regains 2 per second and
+sends 1.2 per second down each tentacle). Why this shape:
+
+- **Below 1 means the cell keeps growing.** With one tentacle out a cell keeps 40 % of its
+  regeneration. With two out it sends 120 %, so it slowly empties: spreading thin has a cost
+  you can see.
+- **Bigger cells hit harder.** The rate comes from the radius, so size matters in every
+  fight, not just in storage.
+- **One tentacle cannot take an equal enemy** (it sends 0.6 of what the enemy regenerates);
+  two can (1.2). That turns "gang up on the cells you need" (the Halo hint) into a real rule,
+  and there is a test that says exactly this.
+- **Clashes are decided by size now.** Both sides push with their rate; a cell no longer runs
+  dry from one clash, so the bigger cell wins, and equal cells hold each other until one side
+  attacks from somewhere else. The AI's counter rule changed to match: it counters only from a
+  cell that pushes harder than the attacker.
+
+Raising regeneration at the same time keeps matches from dragging: transfer is a share of a
+bigger number. The AI's estimates (`canWin`, `pressureOn`) now ask `tentacleRate` instead of
+reading a constant, which is the payoff of having one function own the rule.
+
+## Step 44. Rebalancing, again by table
+
+Several unit tests encoded the old balance: "one tentacle captures an enemy cell" is simply
+false now. Those tests were rewritten to state the new rule (one tentacle cannot, two can),
+or given cells big enough to make their point. A test should describe a rule; when the rule
+changes on purpose, the test changes with it.
+
+The fairness simulation (Step 30) showed one level broken: Pincer was lost by every AI
+playing your side. You now start it with 84 energy instead of 70, and the two enemies with
+30 instead of 36. The final table (you = the AI playing your side):
+
+| Level        | You do nothing | You = easy AI | You = normal AI | You = hard AI |
+| ------------ | -------------- | ------------- | --------------- | ------------- |
+| First Light  | lost 115 s     | won 87 s      | won 55 s        | won 33 s      |
+| The Crossing | lost 75 s      | lost 73 s     | won 149 s       | won 58 s      |
+| Halo         | lost 83 s      | lost 83 s     | won 85 s        | won 66 s      |
+| Pincer       | lost 49 s      | lost 32 s     | won 85 s        | won 65 s      |
+| Outnumbered  | lost 60 s      | lost 98 s     | lost 56 s       | won 51 s      |
+
+**Tests:** 96. The production build was checked in headless Chrome: a cell feeding a captured
+neighbour went from 46 to 49 while sending, and the tentacle showed exactly as many dots as
+its energy. No console errors.
+
+---
+
 ## What to try next (to learn by changing things)
+
+**Part 5 exercises**
+
+1. Set `TRANSFER_SHARE` to `1.2` and play. Cells drain again while sending. Which tests fail?
+   Read their names: they tell you which rules you broke.
+2. Give each cell type its own share (big cells generous, small cells stingy) by changing
+   only `tentacleRate`. Nothing else in the game should need to change. Does it?
+3. Show the tentacle's energy as a number next to its middle, using `dotPositions` as a
+   model for a small, tested helper.
 
 **Part 4 exercises**
 
 1. Set `TENTACLE_UNITS_PER_ENERGY` to `10` and play. Tentacles are cheaper and the dots
    closer together. Run `npm test`: which tests still pass, and why do they?
 2. In `clash`, make the push depend on how full the source is
-   (`TENTACLE_FLOW_RATE * dt * (energy / capacity)`). Play a clash. Do you like it more?
+   (`tentacleRate(fromA) * dt * (energy / capacity)`). Play a clash. Do you like it more?
    Which test in `combat.test.ts` fails, and is the test or the rule wrong now?
 3. Let a clashing tentacle's cut piece hit the rival tentacle (shorten it) instead of being
    lost. Write the test first.

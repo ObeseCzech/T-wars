@@ -1,5 +1,5 @@
-import { MAX_TENTACLES_PER_CELL, TENTACLE_FLOW_RATE } from './constants.ts';
-import { cellCapacity, cellRegenRate, tentacleCost } from './energy.ts';
+import { MAX_TENTACLES_PER_CELL } from './constants.ts';
+import { cellCapacity, cellRegenRate, tentacleCost, tentacleRate } from './energy.ts';
 import { getCell } from './world.ts';
 import type { Cell, Command, Faction, Tentacle, World } from './types.ts';
 
@@ -37,7 +37,7 @@ export interface AiProfile {
   snipes: boolean;
   /**
    * Answers an attack with a tentacle back at the attacker, which turns the drain into a
-   * clash, when the attacked cell has more energy than the attacker and should win it.
+   * clash, when the attacked cell pushes harder than the attacker and should win it.
    */
   counters: boolean;
 }
@@ -108,7 +108,7 @@ export function tickAi(ai: AiPlayer, world: World, dt: number): Command[] {
  *   1. retreat:   a cell about to fall cuts its attacks to get the energy back
  *   2. snipe:     an attack holding enough energy to capture is cut at the base
  *   3. tidy:      cut feeding tentacles that are no longer needed, to free slots
- *   4. counter:   a strong cell under attack sends a tentacle back, starting a clash
+ *   4. counter:   a bigger cell under attack sends a tentacle back, starting a clash
  *   5. reinforce: a safe cell feeds a cell that is under attack
  *   6. expand:    the best affordable target anywhere on the board
  */
@@ -176,8 +176,8 @@ class Planner {
         .filter((t) => t.to === cell.id && t.state === 'attached')
         .map((t) => getCell(this.world, t.from))
         .find((c) => c !== undefined && c.owner !== this.faction && !this.connected(cell, c));
-      // Both sides bleed at the same rate in a clash, so the richer side wins it.
-      if (attacker && cell.energy > attacker.energy) this.connect(cell, attacker);
+      // In a clash each side pushes with its tentacle rate, so the bigger cell wins it.
+      if (attacker && tentacleRate(cell) > tentacleRate(attacker)) this.connect(cell, attacker);
     }
   }
 
@@ -271,11 +271,13 @@ class Planner {
         tentacleCost(c, target) < c.energy,
     ).length;
     const attackers = this.attackersOn(target) + 1 + joiners;
-    const netDrain = attackers * TENTACLE_FLOW_RATE - cellRegenRate(target);
+    // Every attacker is assumed to hit as hard as this source (a fair average).
+    const rate = tentacleRate(source);
+    const netDrain = attackers * rate - cellRegenRate(target);
     if (netDrain <= 0 || spendable <= 0) return false;
     const seconds = target.energy / netDrain;
     const sourceBudget = source.energy - growth + cellRegenRate(source) * seconds;
-    return sourceBudget >= TENTACLE_FLOW_RATE * seconds;
+    return sourceBudget >= rate * seconds;
   }
 
   /** Net energy per second that hostile attached tentacles take from a cell. */
@@ -283,7 +285,11 @@ class Planner {
     const attackers = this.world.tentacles.filter(
       (t) => t.to === cell.id && t.state === 'attached' && this.ownerOf(t.from) !== cell.owner,
     );
-    return attackers.length * TENTACLE_FLOW_RATE - cellRegenRate(cell);
+    const incoming = attackers.reduce((sum, t) => {
+      const from = getCell(this.world, t.from);
+      return sum + (from ? tentacleRate(from) : 0);
+    }, 0);
+    return incoming - cellRegenRate(cell);
   }
 
   private attackersOn(target: Cell): number {
